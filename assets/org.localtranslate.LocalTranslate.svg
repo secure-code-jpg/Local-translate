@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">
+  <title>Local Translate</title>
+  <rect x="10" y="10" width="108" height="108" rx="26" fill="#192d45"/>
+  <path d="M31 49h62L79 35m14 14L79 63" fill="none" stroke="#f4f8fc"
+        stroke-width="8" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M97 79H35l14 14M35 79l14-14" fill="none" stroke="#70d7c6"
+        stroke-width="8" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

@@ -1,6 +1,6 @@
 # Implementation status
 
-Updated 2026-12-03. Current milestone is **Phase 1, hardware feasibility**.
+Updated 2026-12-04. Current milestone is **Phase 2, desktop foundation**. The project owner deferred the Intel GPU verification so that desktop work can proceed. The current work is limited to the GUI. GPU acceleration work, hardware verification and performance tuning are deferred to the end.
 
 ## Completed
 
@@ -25,13 +25,21 @@ Updated 2026-12-03. Current milestone is **Phase 1, hardware feasibility**.
 - Checked the locked Rust probe dependencies using OSV-Scanner. Tested a temporary Wayland-only dependency graph that retains Unix AccessKit and the Smithay text clipboard. Documented the remaining bidi layout limitation. [Dependency evidence](dependencies.md#follow-up-audit)
 - Added an installed-bundle verifier that checks both declared and effective sandbox permissions before running the GPU and CPU probe. The local bundle passed the declared permission check. Isolated checks verified that the script rejects additional network, host filesystem and system D-Bus permissions. The cloud workspace halted at sandbox launch before it could exercise the effective permission check on the real bundle.
 
+## Installed CPU and desktop foundation
+
+- Installed Freedesktop Platform 25.08 at commit `d7954c51f78a8b34e20a4d01942bd7b4881982cb5563371b3cec9c9b4134ebef`. Ran the installed feasibility Flatpak under Bubblewrap with the standard D-Bus proxy. The verifier confirmed Wayland and DRI in the running sandbox's effective metadata.
+- OpenVINO found no Intel GPU device in the cloud. The fallback completed English ↔ German and the embedded-instruction fixture on CPU. Cancellation shortened generation from 70 to 5 tokens, and the repeated request matched its initial translation. [Installed CPU measurements](benchmarks.md#installed-flatpak-cpu)
+- Added the native Rust desktop entry point, Vulkan-only hardware adapter selection, two tabs, editable source and selectable output panels, and searchable language controls. The 38 identifiers match the pinned Tencent model card. English → German is the default.
+- Added a desktop entry, AppStream metadata and an original icon under the development application ID. The desktop UI still needs real inference and WordNet integration.
+- The desktop crate passed its locked offline build, formatting check, Clippy and three tests for the language registry, minimum-width layout and text swap. The Linux feature graph excludes X11 and non-Vulkan rendering backends. Desktop-file and AppStream validation passed, with AppStream reporting missing publisher information. The native entry point was exercised without a Wayland display and reported the expected startup error. Live UI testing remains open.
+
 ## Open work
 
 | Work | Evidence or decision needed |
 | --- | --- |
-| Intel GPU and installed Flatpak | Run the same probe on a Wayland host with a supported Intel GPU and working Flatpak sandbox. Capture the selected device, identical CPU/GPU fixtures, cancellation and app permissions. |
-| Wayland-only dependency graph | Approve narrowly scoped dependency patches or move to upstream versions that retain accessibility and clipboard and exclude X11. The released candidate enables X11 transitively. |
-| Native desktop UI, Phase 2 | Build the Wayland/Vulkan interface and verify adapter selection, accessibility, shortcuts and clipboard on real compositors. |
+| Intel GPU and installed Flatpak | Run the GPU leg on a Wayland host with a supported Intel GPU and working Flatpak sandbox. Capture the selected device, identical CPU/GPU fixtures, cancellation and app permissions. |
+| Wayland-only dependency graph | The desktop build uses the pinned egui-winit manifest patch. Verify the clipboard and accessibility on an actual Wayland compositor and monitor upstream support. |
+| Native desktop UI, Phase 2 | Verify the built Wayland/Vulkan interface, adapter selection, accessibility, shortcuts and clipboard on real hardware. Translation actions depend on the inference integration. |
 | Dictionary, Phase 3 | Implement and test deterministic WNDB indexing, validation, inflections, prefix suggestions and definition rendering. |
 | Translation integration, Phase 4 | Add lazy loading, background inference, progressive output, cancellation, bounded requests and explicit GPU-to-CPU initialization fallback. |
 | Language and script QA, Phase 5 | Run all 38 language entries, direct non-English pairs, IME and bidi tests. Investigate epaint's missing bidi layout. |

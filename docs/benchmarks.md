@@ -35,3 +35,9 @@ The follow-up ran the same fixed Hy-MT2 fixtures in separate untraced processes 
 The final build spent 46% fewer CPU seconds than the original defaults, with similar elapsed time. The three translation fixtures returned identical text, and cancellation shortened the test from 70 tokens to 5. The canceled request took 437 ms from submission through return. The loaded process still peaked at about 1.97 GiB RSS. OpenVINO's default precision and dynamic activation quantization stayed in place. The one-thread setting applies to CPU inference only. Desktop idle memory, desktop idle CPU and Intel GPU resource use remain unmeasured.
 
 During a separate generation run from the staged payload, Linux reported 1,112,140 KiB of anonymous resident memory and 975,692 KiB of file-backed resident memory in `/proc/PID/status`. These values describe that run's loaded inference process. The future desktop path still needs lazy loading and model release measurements.
+
+## Installed Flatpak CPU
+
+The isolated Flatpak test installation used Freedesktop Platform 25.08, Flatpak 1.16.6 and the standard Bubblewrap and D-Bus proxy. The verifier matched the effective permission context to Wayland and DRI before starting the probe.
+
+The CPU pipeline initialized in 2,901 ms. English → German took 17,998 ms on the first request. German → English took 2,990 ms. The repeated English → German request took 4,138 ms and matched its initial output. The cancellation fixture stopped after 5 of 70 tokens. The OpenVINO GPU leg remained unavailable, so the comparison exited with status 1 after the successful CPU leg.

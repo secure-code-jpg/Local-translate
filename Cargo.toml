@@ -1,0 +1,13 @@
+[package]
+name = "local-translate"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.95"
+publish = false
+
+[dependencies]
+eframe = { version = "=0.38.0", default-features = false, features = ["wayland", "wgpu_no_default_features", "default_fonts", "clipboard", "accesskit", "system_fonts"] }
+wgpu = { version = "=30.0.2", default-features = false, features = ["std", "vulkan", "wgsl"] }
+
+[patch.crates-io]
+egui-winit = { path = "vendor/egui-winit" }

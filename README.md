@@ -1,6 +1,10 @@
 # Local Translate
 
-The current milestone is hardware feasibility for an offline Linux translator and English dictionary. The repository contains a Rust command-line probe for Tencent Hy-MT2-1.8B and a Flatpak manifest for running the probe on an Intel GPU. The desktop interface and dictionary are gated on the hardware results.
+Local Translate is an offline Linux translation and English dictionary project. The desktop foundation provides a Wayland window, Translator and Dictionary tabs, and searchable language controls. Translation and dictionary lookup still need integration.
+
+The hardware probe runs the real Tencent Hy-MT2-1.8B model through OpenVINO. CPU inference passed in the installed feasibility Flatpak. Intel GPU inference remains pending on compatible hardware.
+
+Build the desktop foundation with `cargo build --locked` from the repository root. Start it with `cargo run --locked` from a Wayland session with a hardware Vulkan adapter.
 
 - [Original specification](docs/implementation-specification.md)
 - [Implementation status](docs/implementation-status.md)

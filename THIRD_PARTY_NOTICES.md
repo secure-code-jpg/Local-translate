@@ -5,3 +5,5 @@
 - The OpenVINO Rust bindings use Apache-2.0. Direct and transitive crate release checksums are recorded in the probe lockfile. [OpenVINO Rust](https://github.com/intel/openvino-rs)
 - Open English WordNet 2025 is licensed under CC BY 4.0. The archive and its attribution are recorded for the later dictionary milestone. Preserve the dataset notices in any converted index distribution. [Open English WordNet downloads](https://en-word.net/downloads)
 - Preserve the Intel OpenCL package copyright and notice files when staging the driver. [Intel Compute Runtime](https://github.com/intel/compute-runtime) · [Intel Graphics Compiler](https://github.com/intel/intel-graphics-compiler) · [Intel GMM Library](https://github.com/intel/gmmlib)
+- egui, eframe and egui-winit are licensed under MIT or Apache-2.0. The vendored egui-winit source includes both license texts and a manifest patch for Linux Wayland features. [egui](https://github.com/emilk/egui)
+- wgpu is licensed under MIT or Apache-2.0. [wgpu](https://github.com/gfx-rs/wgpu)

@@ -5,3 +5,4 @@
 /feasibility/flatpak/.flatpak-builder/
 /feasibility/flatpak/.stage.*/
 /feasibility/__pycache__/
+/target/

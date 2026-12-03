@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Local Translate
+GenericName=Translator and Dictionary
+Comment=Translate text and look up English words offline
+Exec=local-translate
+Icon=org.localtranslate.LocalTranslate
+Terminal=false
+Categories=Utility;
+Keywords=Translator;Dictionary;Translation;WordNet;
