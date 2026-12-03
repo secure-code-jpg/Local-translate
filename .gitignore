@@ -6,3 +6,6 @@
 /feasibility/flatpak/.stage.*/
 /feasibility/__pycache__/
 /target/
+
+/assets/wordnet-2025/
+/assets/.wordnet.*/

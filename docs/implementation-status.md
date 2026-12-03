@@ -1,6 +1,6 @@
 # Implementation status
 
-Updated 2026-12-04. Current milestone is **Phase 2, desktop foundation**. The project owner deferred the Intel GPU verification so that desktop work can proceed. The current work is limited to the GUI. GPU acceleration work, hardware verification and performance tuning are deferred to the end.
+Updated 2026-12-04. Current milestone is **Phase 3, offline dictionary**. The project owner deferred the Intel GPU verification so that desktop work can proceed. The owner approved using the published WordNet indexes directly. GPU acceleration work, hardware verification and performance tuning are deferred to the end.
 
 ## Completed
 
@@ -30,8 +30,13 @@ Updated 2026-12-04. Current milestone is **Phase 2, desktop foundation**. The pr
 - Installed Freedesktop Platform 25.08 at commit `d7954c51f78a8b34e20a4d01942bd7b4881982cb5563371b3cec9c9b4134ebef`. Ran the installed feasibility Flatpak under Bubblewrap with the standard D-Bus proxy. The verifier confirmed Wayland and DRI in the running sandbox's effective metadata.
 - OpenVINO found no Intel GPU device in the cloud. The fallback completed English ↔ German and the embedded-instruction fixture on CPU. Cancellation shortened generation from 70 to 5 tokens, and the repeated request matched its initial translation. [Installed CPU measurements](benchmarks.md#installed-flatpak-cpu)
 - Added the native Rust desktop entry point, Vulkan-only hardware adapter selection, two tabs, editable source and selectable output panels, and searchable language controls. The 38 identifiers match the pinned Tencent model card. English → German is the default.
-- Added a desktop entry, AppStream metadata and an original icon under the development application ID. The desktop UI still needs real inference and WordNet integration.
+- Added a desktop entry, AppStream metadata and an original icon under the development application ID. The desktop UI still needs real inference integration.
 - The desktop crate passed its locked offline build, formatting check, Clippy and three tests for the language registry, minimum-width layout and text swap. The Linux feature graph excludes X11 and non-Vulkan rendering backends. Desktop-file and AppStream validation passed, with AppStream reporting missing publisher information. The native entry point was exercised without a Wayland display and reported the expected startup error. Live UI testing remains open.
+
+## Dictionary verification
+
+- The Dictionary tab loads WordNet on first use and reads the published WNDB files directly. The preparation script checks the pinned archive and copies its license and notice.
+- Representative checks covered financial and riverside senses of “banks”, irregular lookup for “mice”, a multiword lookup and suggestions for “ice cream”, antonyms for “happy”, and a synonym and example for “resilient”. A separate test checks rejected malformed offsets and records. All five tests passed with the real dataset prepared. Formatting, locked offline build, Clippy and desktop-file validation also passed. Live Wayland UI testing remains open.
 
 ## Open work
 
@@ -40,7 +45,7 @@ Updated 2026-12-04. Current milestone is **Phase 2, desktop foundation**. The pr
 | Intel GPU and installed Flatpak | Run the GPU leg on a Wayland host with a supported Intel GPU and working Flatpak sandbox. Capture the selected device, identical CPU/GPU fixtures, cancellation and app permissions. |
 | Wayland-only dependency graph | The desktop build uses the pinned egui-winit manifest patch. Verify the clipboard and accessibility on an actual Wayland compositor and monitor upstream support. |
 | Native desktop UI, Phase 2 | Verify the built Wayland/Vulkan interface, adapter selection, accessibility, shortcuts and clipboard on real hardware. Translation actions depend on the inference integration. |
-| Dictionary, Phase 3 | Implement and test deterministic WNDB indexing, validation, inflections, prefix suggestions and definition rendering. |
+| Dictionary packaging | Include the prepared WordNet directory and its notices at /app/share/local-translate/wordnet-2025 in the production Flatpak. |
 | Translation integration, Phase 4 | Add lazy loading, background inference, progressive output, cancellation, bounded requests and explicit GPU-to-CPU initialization fallback. |
 | Language and script QA, Phase 5 | Run all 38 language entries, direct non-English pairs, IME and bidi tests. Investigate epaint's missing bidi layout. |
 | Production Flatpak, Phase 6 | Add desktop integration, original icon and license notices, confirm runtime packaging and measure installed offline behavior. |
