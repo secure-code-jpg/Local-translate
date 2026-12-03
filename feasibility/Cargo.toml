@@ -1,0 +1,10 @@
+[package]
+name = "local-translator-feasibility"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.95"
+publish = false
+
+[dependencies]
+openvino = { version = "=0.11.2", default-features = false, features = ["runtime-linking"] }
+openvino-genai = { version = "=0.11.2", default-features = false, features = ["runtime-linking"] }

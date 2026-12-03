@@ -1,0 +1,25 @@
+{
+  "app-id": "org.localtranslate.Feasibility",
+  "runtime": "org.freedesktop.Platform",
+  "runtime-version": "25.08",
+  "sdk": "org.freedesktop.Sdk",
+  "command": "local-translator-feasibility",
+  "finish-args": ["--socket=wayland", "--device=dri"],
+  "modules": [
+    {
+      "name": "feasibility",
+      "buildsystem": "simple",
+      "build-commands": [
+        "install -Dm755 payload/bin/local-translator-feasibility /app/bin/local-translator-feasibility",
+        "cp -a payload/lib/. /app/lib/",
+        "install -d /app/etc/OpenCL/vendors /app/share/hy-mt2 /app/share/licenses/local-translator-feasibility",
+        "cp -a payload/etc/OpenCL/vendors/. /app/etc/OpenCL/vendors/",
+        "cp -a payload/share/hy-mt2/. /app/share/hy-mt2/",
+        "cp -a payload/share/licenses/. /app/share/licenses/local-translator-feasibility/"
+      ],
+      "sources": [
+        {"type": "dir", "path": "payload", "dest": "payload"}
+      ]
+    }
+  ]
+}

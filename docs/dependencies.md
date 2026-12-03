@@ -1,0 +1,54 @@
+# Dependency verification
+
+The candidate versions were checked against Linux x86-64 on 2026-12-03.
+
+| Component | Pin | Evidence |
+| --- | --- | --- |
+| Rust stable | 1.100.1 | Installed and used for the locked offline Rust probe build |
+| eframe and its egui re-export | 0.38.0 | All six requested feature names exist. The resolved graph still activates X11 |
+| wgpu | 30.0.2 | A single version resolves with `std`, `vulkan` and `wgsl` |
+| OpenVINO Rust crates | 0.11.2 | `openvino-genai` runs the probe, and `openvino` queries the selected device and plugin build |
+| OpenVINO / GenAI / Tokenizers | 2026.5.0 / 2026.5.0.0 / 2026.5.0.0 | Verified against the official Ubuntu 24.04 x86-64 archive |
+| Flatpak | Freedesktop Platform and SDK 25.08 | Both x86-64 Flathub branches exist. Installed execution remains a hardware gate |
+
+[eframe release](https://crates.io/crates/eframe/0.38.0) · [wgpu release](https://crates.io/crates/wgpu/30.0.2) · [OpenVINO Rust release](https://crates.io/crates/openvino-genai/0.11.2) · [OpenVINO GenAI release](https://github.com/openvinotoolkit/openvino.genai/releases/tag/2026.5.0.0)
+
+## Wayland-only blocker
+
+- `eframe/accesskit` activates `egui-winit/accesskit`. That crate uses default features on `accesskit_winit 0.34.2`, which enables `winit/x11` and adds `x11-dl` and `x11rb`. Cargo features are additive, so setting `default-features = false` on eframe cannot turn this edge off. Egui-winit 0.37 uses the same default-feature pattern. [egui-winit manifest](https://docs.rs/crate/egui-winit/0.38.0/source/Cargo.toml) · [AccessKit feature list](https://docs.rs/crate/accesskit_winit/0.34.2/features)
+- `eframe/clipboard` enables arboard 3.7.0. Arboard retains a mandatory Linux X11 dependency with its Wayland data-control feature enabled. Egui-winit also enables arboard image support, which adds PNG encoding and decoding. Eframe separately uses PNG for its built-in icon. [egui-winit manifest](https://docs.rs/crate/egui-winit/0.38.0/source/Cargo.toml) · [arboard manifest](https://docs.rs/crate/arboard/3.7.0/source/Cargo.toml) · [eframe manifest](https://docs.rs/crate/eframe/0.38.0/source/Cargo.toml)
+
+The smallest proposed change is to use upstream Wayland-only accessibility and text clipboard feature wiring when available, or approve narrowly scoped, pinned upstream patches that select the Unix AccessKit bridge without its X11 features and make the clipboard Wayland-only. Preserve accessibility and clipboard functionality, test on multiple Wayland compositors, and review the built-in PNG icon dependency separately. No dependency patch is applied.
+
+Other reviewed graph results:
+
+- Wgpu resolves Vulkan with WGSL and native std support. The candidate Linux graph has no enabled GLES, OpenGL, WebGL, WebGPU or wgpu no-op backend. A production adapter selector must also reject CPU Vulkan adapters such as Lavapipe.
+- The candidate Linux normal/build graph contains 268 distinct package/version entries, including the audit crate. eframe system fonts add fontconfig bindings, which load native `libfontconfig`. AccessKit adds the AT-SPI stack and async-io through zbus. Linux clipboard and Wayland windowing currently resolve two smithay-client-toolkit generations. Vello CPU appears under epaint for glyph rasterization.
+- Neither Tokio nor Reqwest appeared in the Linux normal/build graph. The cross-target lockfile of the audit crate contains Tokio for a target-specific dependency, even though Cargo reports no active Linux path. Serde appears transitively. Neither serde nor any shaping crate is added directly.
+- OpenVINO GenAI 2026.5 links `libOpenCL.so.1` and `libopenvino_gguf_frontend.so.2650` even for the intended IR path. A staged native load failed dependency resolution until the required GGUF shared library was included. This is a link dependency of the approved runtime. The Rust probe takes a local Hy-MT2 IR directory.
+- The production advisories and licensing review remains pending until the Wayland-only dependency graph and native runtime closure are fixed.
+
+## Reproduce the UI graph check
+
+Use this manifest in a temporary crate with `src/main.rs` containing `fn main() {}`. This manifest is for checking dependency resolution.
+
+```toml
+[package]
+name = "local-translator-dependency-check"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+eframe = { version = "=0.38.0", default-features = false, features = ["wayland", "wgpu_no_default_features", "default_fonts", "clipboard", "accesskit", "system_fonts"] }
+wgpu = { version = "=30.0.2", default-features = false, features = ["std", "vulkan", "wgsl"] }
+openvino-genai = { version = "=0.11.2", default-features = false, features = ["runtime-linking"] }
+```
+
+```sh
+cargo generate-lockfile
+cargo tree --locked --target x86_64-unknown-linux-gnu -e features -i winit
+cargo tree --locked --target x86_64-unknown-linux-gnu -i x11rb
+cargo tree --locked --target x86_64-unknown-linux-gnu -e features -i image
+cargo tree --locked --target x86_64-unknown-linux-gnu -d
+```

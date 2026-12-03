@@ -1,0 +1,7 @@
+/feasibility/target/
+/feasibility/flatpak/payload/
+/feasibility/flatpak/build/
+/feasibility/flatpak/repo/
+/feasibility/flatpak/.flatpak-builder/
+/feasibility/flatpak/.stage.*/
+/feasibility/__pycache__/
