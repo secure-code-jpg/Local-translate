@@ -1,12 +1,25 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-if (( $# < 3 || $# > 4 )); then
-    echo "Usage: $0 PROBE_BINARY OPENVINO_ARCHIVE MODEL_DIRECTORY [INTEL_DRIVER_DIRECTORY]" >&2
+desktop=false
+if [[ "$#" -gt 0 && "$1" == "--desktop" ]]; then
+    desktop=true
+    shift
+fi
+
+if (( $# < 3 || $# > 4 )) || { $desktop && (( $# != 4 )); }; then
+    echo "Usage: $0 [--desktop] BINARY OPENVINO_ARCHIVE MODEL_DIRECTORY [INTEL_DRIVER_DIRECTORY]" >&2
     exit 2
 fi
 
 stage_dir=$(cd -- "$(dirname -- "$0")" && pwd)
+project_dir=$(cd -- "$stage_dir/../.." && pwd)
+build_dir="$stage_dir"
+command_name=local-translator-feasibility
+if $desktop; then
+    build_dir="$project_dir/flatpak"
+    command_name=local-translate
+fi
 probe=$(realpath -- "$1")
 archive=$(realpath -- "$2")
 model=$(realpath -- "$3")
@@ -14,7 +27,7 @@ intel_driver=""
 if (( $# == 4 )); then
     intel_driver=$(realpath -- "$4")
 fi
-payload="$stage_dir/payload"
+payload="$build_dir/payload"
 
 if [[ -e "$payload" ]]; then
     echo "Move the existing payload directory before staging another build." >&2
@@ -29,12 +42,15 @@ for name in model tokenizer detokenizer; do
     done
 done
 test -s "$model/LICENSE.txt"
+if $desktop; then
+    (cd -- "$model" && sha256sum --check "$stage_dir/../model-ir.sha256")
+fi
 
-temp_dir=$(mktemp -d "$stage_dir/.stage.XXXXXX")
+temp_dir=$(mktemp -d "$build_dir/.stage.XXXXXX")
 trap 'rm -rf -- "$temp_dir"' EXIT
 destination="$temp_dir/payload"
 mkdir -p "$destination"/{lib,etc/OpenCL/vendors,share/hy-mt2,share/licenses}
-install -Dm755 "$probe" "$destination/bin/local-translator-feasibility"
+install -Dm755 "$probe" "$destination/bin/$command_name"
 
 native="$temp_dir/native"
 mkdir -p "$native"
@@ -84,6 +100,21 @@ if [[ -n "$intel_driver" ]]; then
     install -Dm644 "$compiler_lib/igc2/NOTICES.txt" "$destination/share/licenses/intel-igc/NOTICES.txt"
     cp -a "$intel_driver/usr/share/doc" "$destination/share/licenses/intel-compute"
     printf '%s\n' /app/lib/libigdrcl.so > "$destination/etc/OpenCL/vendors/intel.icd"
+fi
+
+if $desktop; then
+    app_id=org.localtranslate.LocalTranslate
+    wordnet="$project_dir/assets/wordnet-2025"
+    mkdir -p "$destination/share/local-translate/wordnet-2025"
+    for part in noun verb adj adv; do
+        install -m644 "$wordnet/index.$part" "$wordnet/data.$part" "$wordnet/$part.exc" \
+            "$destination/share/local-translate/wordnet-2025/"
+    done
+    install -m644 "$wordnet/LICENSE.md" "$wordnet/NOTICE.txt" \
+        "$destination/share/local-translate/wordnet-2025/"
+    install -Dm644 "$build_dir/$app_id.desktop" "$destination/share/applications/$app_id.desktop"
+    install -Dm644 "$build_dir/$app_id.metainfo.xml" "$destination/share/metainfo/$app_id.metainfo.xml"
+    install -Dm644 "$project_dir/assets/$app_id.svg" "$destination/share/icons/hicolor/scalable/apps/$app_id.svg"
 fi
 
 mv -- "$destination" "$payload"

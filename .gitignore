@@ -9,3 +9,10 @@
 
 /assets/wordnet-2025/
 /assets/.wordnet.*/
+/assets/hy-mt2/
+/assets/hy-mt2
+/flatpak/payload/
+/flatpak/build/
+/flatpak/repo/
+/flatpak/.flatpak-builder/
+/flatpak/.stage.*/

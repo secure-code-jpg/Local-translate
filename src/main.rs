@@ -6,6 +6,7 @@ compile_error!("Local Translate requires Linux and Wayland.");
 mod app;
 mod dictionary;
 mod languages;
+mod translation;
 mod ui;
 
 use std::process::ExitCode;
