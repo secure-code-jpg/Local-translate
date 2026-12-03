@@ -75,11 +75,9 @@ flatpak build-bundle --arch=x86_64 flatpak/repo \
     org.localtranslate.Feasibility master
 flatpak install --user --bundle "$FEASIBILITY_WORK/Local-Translate-Feasibility-x86_64.flatpak"
 
-flatpak info --show-permissions org.localtranslate.Feasibility
-flatpak run --env=LD_LIBRARY_PATH=/app/lib \
-    --env=OPENVINO_TELEMETRY_OPTOUT=1 \
-    --env=OCL_ICD_VENDORS=/app/etc/OpenCL/vendors \
-    org.localtranslate.Feasibility compare /app/share/hy-mt2
+flatpak/verify-installed.sh
 ```
 
-Acquire Freedesktop Platform and SDK 25.08 from Flathub before running `flatpak-builder --disable-download`. Use the default user or system Flatpak installation consistently. Verify the app permissions show only Wayland and DRI and confirm no local overrides grant extra access. Record the kernel, driver and runtime versions with the results. If the driver fails, inspect the vendor library's dynamic dependencies and verify it is seeing the allowed render node. Keep the two finish permissions when investigating failures.
+Acquire Freedesktop Platform and SDK 25.08 from Flathub before running `flatpak-builder --disable-download`. With an existing bundle, install Platform 25.08, then run only the bundle install and verification commands.
+
+The verifier checks both the installed declaration and the effective permissions reported by the running sandbox. It then runs the same GPU and CPU fixtures, including cancellation and repeated-request checks. Keep the full output, record the driver version and review the translations against the fixed fixtures. If the driver fails, inspect the vendor library's dynamic dependencies and verify it can see the allowed render node. Keep the two finish permissions when investigating failures.
