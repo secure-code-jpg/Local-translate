@@ -1,6 +1,6 @@
 # Implementation status
 
-Updated 2026-12-04. Current milestone is **Phase 4, desktop translation integration**. The project owner deferred the Intel GPU verification so that desktop work can proceed. The owner approved using the published WordNet indexes directly. GPU acceleration work, hardware verification and performance tuning are deferred to the end.
+Updated 2026-12-04. The desktop translation integration is complete and the x86-64 Flatpak has been built. The project owner approved using the published WordNet indexes directly and deferred Intel GPU verification and performance tuning.
 
 ## Completed
 
@@ -43,6 +43,9 @@ Updated 2026-12-04. Current milestone is **Phase 4, desktop translation integrat
 - The desktop worker lazily creates the Hy-MT2 pipeline, asks for Intel GPU explicitly and falls back to CPU when initialization fails. The window remains available during model work. Each request owns its own progress, cancellation and result state.
 - The real-model worker test passed both English/German directions, the embedded-instruction fixture, cooperative cancellation and an identical translation after cancellation. The test exercised native CPU fallback outside the graphical window. The locked offline test suite passed all six checks with both resources prepared.
 - Added the desktop Flatpak manifest and staging mode. The sandbox permissions stay limited to Wayland and DRI. The manifest also sets environment configuration for the packaged Intel ICD and telemetry opt-out.
+- The locked offline release build and Clippy passed. All six optimized tests passed. In a separate network-isolated Bubblewrap check, the translation worker loaded the staged model and native libraries from `/app` and passed the real translation fixtures again. The dictionary opened its staged installation path and returned the expected results for regular and inflected forms, antonyms, suggestions and an unknown word.
+- Exported the optimized x86-64 app using Flatpak 1.16.6. Checked the exported permission metadata, optimized executable, model, WordNet index and launcher icon.
+- Built `Local-Translate-x86_64.flatpak` from source commit `7ef3331`. The bundle is 925,233,184 bytes and its SHA-256 is `7539f05153f797541848896ff20a8e5ad6c5911d3a1cc7d5c0eb04f631e8c9fc`. The application install check is pending.
 
 ## Open work
 
@@ -51,10 +54,10 @@ Updated 2026-12-04. Current milestone is **Phase 4, desktop translation integrat
 | Intel GPU and installed Flatpak | Run the GPU leg on a Wayland host with a supported Intel GPU and working Flatpak sandbox. Capture the selected device, identical CPU/GPU fixtures, cancellation and app permissions. |
 | Wayland-only dependency graph | The desktop build uses the pinned egui-winit manifest patch. Verify the clipboard and accessibility on an actual Wayland compositor and monitor upstream support. |
 | Native desktop UI, Phase 2 | Verify the built Wayland/Vulkan interface, adapter selection, accessibility, shortcuts and clipboard on real hardware. Exercise translation actions through the running window. |
-| Dictionary packaging | Include the prepared WordNet directory and its notices at /app/share/local-translate/wordnet-2025 in the production Flatpak. |
+| Dictionary UI | Verify keyboard navigation, selection and copy through the installed app on Wayland. |
 | Translation integration, Phase 4 | Confirm the native graphical flow and behavior on supported hardware. |
 | Language and script QA, Phase 5 | Run all 38 language entries, direct non-English pairs, IME and bidi tests. Investigate epaint's missing bidi layout. |
-| Production Flatpak, Phase 6 | Add desktop integration, original icon and license notices, confirm runtime packaging and measure installed offline behavior. |
+| Production Flatpak, Phase 6 | Launch the installed desktop bundle and run a translation and a lookup offline on a supported host. |
 | Hardening and release, Phase 7 | Verify malformed inputs, state isolation, shutdown, startup, idle and active memory/CPU/GPU, and complete security and licensing review before the GitHub release. |
 
 ## Files and dependencies

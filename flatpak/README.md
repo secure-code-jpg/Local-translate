@@ -31,5 +31,16 @@ flatpak build-bundle --arch=x86_64 flatpak/repo \
     org.localtranslate.LocalTranslate master
 flatpak install --user --bundle "$FEASIBILITY_WORK/Local-Translate-x86_64.flatpak"
 flatpak info --user --show-permissions org.localtranslate.LocalTranslate
+flatpak run --user --command=cat org.localtranslate.LocalTranslate /.flatpak-info
 flatpak run --user org.localtranslate.LocalTranslate
 ~~~
+
+## Check the installed desktop app
+
+Run the installed app in a Wayland session with a hardware Vulkan adapter. Open both tabs and confirm that the installed permission report and the running sandbox metadata show only Wayland and DRI under `[Context]`.
+
+- In Translator, translate a short English sentence to German and back. Check that the device status reflects the active inference device. Start a longer translation, cancel after output appears, and rerun the short sentence to check that the earlier result is unchanged.
+- In Dictionary, try a normal entry, an inflected form and an unknown word. Check that the tab displays definitions or a clear empty state and that text can be selected and copied. Try switching tabs during translation.
+- Repeat a short translation and a word lookup with the host offline. Check whether the installed app starts and shuts down cleanly.
+
+On an Intel GPU host, also run the installed feasibility probe to exercise both inference devices and compare the fixture results. [Installed probe instructions](../feasibility/README.md)
