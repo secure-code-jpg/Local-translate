@@ -16,13 +16,25 @@ Updated 2026-12-03. Current milestone is **Phase 1, hardware feasibility**.
 - The pinned model, native archive and exported model files passed SHA-256 checks.
 - OpenVINO queried `GPU.0` and reported no supported GPU. The workspace exposes no `/dev/dri` or DRM sysfs device. A Bubblewrap smoke test returned `bwrap: setting up uid map: Read-only file system`. The installed Flatpak and CPU/GPU comparison require a suitable host.
 
+## Follow-up fixes
+
+- Bounded CPU inference to one thread and one stream. The measured CPU cost came down 46%, with approximately 1.97 GiB peak RSS. The same model and decoder settings were retained. [CPU resource measurements](benchmarks.md#cpu-resource-tuning)
+- Added preflight errors for absent, empty and non-file IR artifacts. Separated the canceled request timing from the full baseline translation. The real model also passed the staged CPU leg and cancellation check after the GPU reported no device. No network syscalls were observed in that staged run.
+- Fixed archive verification so that it hashes the exact file passed to staging. Verified rejection of a wrong archive alongside the valid one. Staged the Intel Graphics Compiler libraries from the Intel packages' second library directory, checked the copied soname links, and included the Intel and application notices.
+- Checked the locked Rust probe dependencies using OSV-Scanner. Tested a temporary Wayland-only dependency graph that retains Unix AccessKit and the Smithay text clipboard. Documented the remaining bidi layout limitation. [Dependency evidence](dependencies.md#follow-up-audit)
+
 ## Open work
 
 | Work | Evidence or decision needed |
 | --- | --- |
 | Intel GPU and installed Flatpak | Run the same probe on a Wayland host with a supported Intel GPU and working Flatpak sandbox. Capture the selected device, identical CPU/GPU fixtures, cancellation and app permissions. |
 | Wayland-only dependency graph | Approve narrowly scoped dependency patches or move to upstream versions that retain accessibility and clipboard and exclude X11. The released candidate enables X11 transitively. |
-| Phases 2–7 | The mandatory hardware gate precedes desktop, dictionary and inference worker implementation, multilingual validation, production packaging and hardening. |
+| Native desktop UI, Phase 2 | Build the Wayland/Vulkan interface and verify adapter selection, accessibility, shortcuts and clipboard on real compositors. |
+| Dictionary, Phase 3 | Implement and test deterministic WNDB indexing, validation, inflections, prefix suggestions and definition rendering. |
+| Translation integration, Phase 4 | Add lazy loading, background inference, progressive output, cancellation, bounded requests and explicit GPU-to-CPU initialization fallback. |
+| Language and script QA, Phase 5 | Run all 38 language entries, direct non-English pairs, IME and bidi tests. Investigate epaint's missing bidi layout. |
+| Production Flatpak, Phase 6 | Add desktop integration, original icon and license notices, confirm runtime packaging and measure installed offline behavior. |
+| Hardening and release, Phase 7 | Verify malformed inputs, state isolation, shutdown, startup, idle and active memory/CPU/GPU, and complete security and licensing review before the GitHub release. |
 
 ## Files and dependencies
 

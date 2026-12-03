@@ -18,3 +18,20 @@ Both directions preserved 14:35 and the two tickets in the fixture. The embedded
 The CPU samples ran after `GPU.0` returned a no-supported-device error. No network syscalls were observed in the traced process or children. The comparison exited with status 1 because the GPU leg did not run. Intel GPU throughput, GPU memory and a CPU/GPU speed comparison remain unmeasured.
 
 A second host run from the exact Flatpak staging payload exited successfully in CPU-only mode. Its model load took 2,939 ms. The child process peaked at 2,063,520 KiB RSS as reported by `getrusage`. Its cancellation and repeated-request checks also passed. This run exercised the staged layout outside the Flatpak sandbox.
+
+## CPU resource tuning
+
+The follow-up ran the same fixed Hy-MT2 fixtures in separate untraced processes on the same host. CPU seconds are user plus system time reported by `getrusage`, and RSS is the child process high-water mark. The machine had a two-CPU quota. These are single runs alongside a final-build confirmation.
+
+| CPU configuration | Wall seconds | CPU seconds | Peak RSS (KiB) |
+| --- | ---: | ---: | ---: |
+| Original OpenVINO defaults | 40.04 | 71.57 | 2,061,956 |
+| One stream, two inference threads | 36.78 | 70.03 | 2,062,424 |
+| One stream, one inference thread | 36.82 | 36.37 | 2,061,072 |
+| One thread with dynamic activation quantization disabled | 55.41 | 55.53 | 2,058,992 |
+| One thread with an FP32 inference hint | 39.19 | 39.30 | 2,071,252 |
+| Final build with one stream and one thread | 38.95 | 38.63 | 2,065,508 |
+
+The final build spent 46% fewer CPU seconds than the original defaults, with similar elapsed time. The three translation fixtures returned identical text, and cancellation shortened the test from 70 tokens to 5. The canceled request took 437 ms from submission through return. The loaded process still peaked at about 1.97 GiB RSS. OpenVINO's default precision and dynamic activation quantization stayed in place. The one-thread setting applies to CPU inference only. Desktop idle memory, desktop idle CPU and Intel GPU resource use remain unmeasured.
+
+During a separate generation run from the staged payload, Linux reported 1,112,140 KiB of anonymous resident memory and 975,692 KiB of file-backed resident memory in `/proc/PID/status`. These values describe that run's loaded inference process. The future desktop path still needs lazy loading and model release measurements.

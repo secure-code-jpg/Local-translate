@@ -52,3 +52,11 @@ cargo tree --locked --target x86_64-unknown-linux-gnu -i x11rb
 cargo tree --locked --target x86_64-unknown-linux-gnu -e features -i image
 cargo tree --locked --target x86_64-unknown-linux-gnu -d
 ```
+
+## Follow-up audit
+
+A temporary copy of egui-winit 0.38.0 narrowed the patch to its manifest. Its AccessKit dependency used explicit `accesskit_unix`, `async-io` and `rwh_06` features with defaults disabled, and `clipboard` retained `smithay-clipboard` and `bytemuck`. The resulting offline Linux graph contained 253 packages including the audit crate, retained Vulkan and the Wayland text clipboard, and contained no arboard, x11-dl or x11rb. The patched egui-winit also passed a locked, offline Linux Cargo check. The desktop app and Wayland clipboard integration remain to be tested. The production dependency pins stayed in place.
+
+OSV-Scanner 2.7.1 scanned the 39 packages listed by the feasibility Cargo lockfile and reported no matching known vulnerabilities. This covers the locked Rust probe crates. The native runtime and desktop dependency audits remain open.
+
+Epaint 0.38.0 includes HarfRust shaping and preserves grapheme clusters in font runs. Its run segmentation still lacks script-aware right-to-left and bidirectional layout, and it ignores directional formatting marks. Arabic, Hebrew and mixed text need verification of visual order, caret movement, selection and clipboard round trips. The smallest proposed next step is to assess whether the existing HarfRust integration can take bidi and script runs in an upstream patch, with logical cursor indices retained. Adding a dedicated bidi dependency requires approval if the upstream path needs one. [Text segmentation source](https://docs.rs/crate/epaint/0.38.0/source/src/text/text_layout.rs) · [Directional character handling](https://docs.rs/crate/epaint/0.38.0/source/src/text/unicode.rs)

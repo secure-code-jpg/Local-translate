@@ -50,7 +50,7 @@ export LD_LIBRARY_PATH="$native/lib/intel64:$native/3rdparty/tbb/lib"
 target/release/local-translator-feasibility compare "$FEASIBILITY_WORK/model"
 ```
 
-The `compare` mode requests `GPU.0` first and prints the actual plugin and device names. It runs the CPU probe even if the GPU check fails, then returns failure for the incomplete comparison. Use `cpu` or `gpu` to test a single device. Save the device names, model load, latency, time to first token, generation throughput, cancellation and repeated-request results. Compare the output text manually against the fixed fixtures before accepting a device.
+The `compare` mode requests `GPU.0` first and prints the actual plugin and device names. It runs the CPU probe even if the GPU check fails, then returns failure for the incomplete comparison. Use `cpu` or `gpu` to test a single device. The CPU leg uses one inference thread and one stream. Save the device names, model load, latency, time to first token, generation throughput, cancellation and repeated-request results. Compare the output text manually against the fixed fixtures before accepting a device.
 
 ## Probe inside the installed Flatpak
 
@@ -69,7 +69,11 @@ done < flatpak/intel-opencl.sources
 
 flatpak/stage.sh target/release/local-translator-feasibility \
     "$FEASIBILITY_WORK/$archive" "$FEASIBILITY_WORK/model" "$FEASIBILITY_WORK/intel-driver"
-(cd flatpak && flatpak-builder --user --install --disable-download build org.localtranslate.Feasibility.json)
+(cd flatpak && flatpak-builder --disable-download --repo=repo build org.localtranslate.Feasibility.json)
+flatpak build-bundle --arch=x86_64 flatpak/repo \
+    "$FEASIBILITY_WORK/Local-Translate-Feasibility-x86_64.flatpak" \
+    org.localtranslate.Feasibility master
+flatpak install --user --bundle "$FEASIBILITY_WORK/Local-Translate-Feasibility-x86_64.flatpak"
 
 flatpak info --show-permissions org.localtranslate.Feasibility
 flatpak run --env=LD_LIBRARY_PATH=/app/lib \

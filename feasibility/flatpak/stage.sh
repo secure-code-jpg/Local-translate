@@ -21,10 +21,8 @@ if [[ -e "$payload" ]]; then
     exit 1
 fi
 
-(
-    cd -- "$(dirname -- "$archive")"
-    sha256sum --check "$stage_dir/../native-runtime.sha256"
-)
+read -r digest _ < "$stage_dir/../native-runtime.sha256"
+printf '%s  %s\n' "$digest" "$archive" | sha256sum --check -
 for name in model tokenizer detokenizer; do
     for extension in xml bin; do
         test -s "$model/openvino_$name.$extension"
@@ -40,19 +38,51 @@ install -Dm755 "$probe" "$destination/bin/local-translator-feasibility"
 
 native="$temp_dir/native"
 mkdir -p "$native"
-tar -xzf "$archive" -C "$native" --strip-components=1 --wildcards     '*/runtime/lib/intel64/libopenvino.so*'     '*/runtime/lib/intel64/libopenvino_c.so*'     '*/runtime/lib/intel64/libopenvino_genai.so*'     '*/runtime/lib/intel64/libopenvino_genai_c.so*'     '*/runtime/lib/intel64/libopenvino_ir_frontend.so*'     '*/runtime/lib/intel64/libopenvino_gguf_frontend.so*'     '*/runtime/lib/intel64/libopenvino_intel_cpu_plugin.so'     '*/runtime/lib/intel64/libopenvino_intel_gpu_plugin.so'     '*/runtime/lib/intel64/libopenvino_tokenizers.so'     '*/runtime/3rdparty/tbb/lib/libtbb.so*'     '*/runtime/3rdparty/tbb/lib/libtbbmalloc.so*'     '*/runtime/3rdparty/tbb/lib/libtbbbind_2_5.so*'     '*/runtime/3rdparty/tbb/lib/libhwloc.so*'     '*/runtime/3rdparty/tbb/TBB-LICENSE'     '*/docs/licensing'     '*/docs/openvino_tokenizers/LICENSE'
+tar -xzf "$archive" -C "$native" --strip-components=1 --wildcards \
+    '*/runtime/lib/intel64/libopenvino.so*' \
+    '*/runtime/lib/intel64/libopenvino_c.so*' \
+    '*/runtime/lib/intel64/libopenvino_genai.so*' \
+    '*/runtime/lib/intel64/libopenvino_genai_c.so*' \
+    '*/runtime/lib/intel64/libopenvino_ir_frontend.so*' \
+    '*/runtime/lib/intel64/libopenvino_gguf_frontend.so*' \
+    '*/runtime/lib/intel64/libopenvino_intel_cpu_plugin.so' \
+    '*/runtime/lib/intel64/libopenvino_intel_gpu_plugin.so' \
+    '*/runtime/lib/intel64/libopenvino_tokenizers.so' \
+    '*/runtime/3rdparty/tbb/lib/libtbb.so*' \
+    '*/runtime/3rdparty/tbb/lib/libtbbmalloc.so*' \
+    '*/runtime/3rdparty/tbb/lib/libtbbbind_2_5.so*' \
+    '*/runtime/3rdparty/tbb/lib/libhwloc.so*' \
+    '*/runtime/3rdparty/tbb/TBB-LICENSE' \
+    '*/docs/licensing' \
+    '*/docs/openvino_tokenizers/LICENSE'
 
 cp -a "$native/runtime/lib/intel64/." "$native/runtime/3rdparty/tbb/lib/." "$destination/lib/"
 cp -a "$native/docs/licensing" "$destination/share/licenses/openvino"
-install -Dm644 "$native/docs/openvino_tokenizers/LICENSE"     "$destination/share/licenses/openvino-tokenizers/LICENSE"
-install -Dm644 "$native/runtime/3rdparty/tbb/TBB-LICENSE"     "$destination/share/licenses/oneTBB/LICENSE"
-cp -a "$model"/{config.json,generation_config.json,chat_template.jinja,tokenizer_config.json}     "$model"/openvino_*.{xml,bin} "$destination/share/hy-mt2/"
+install -Dm644 "$native/docs/openvino_tokenizers/LICENSE" \
+    "$destination/share/licenses/openvino-tokenizers/LICENSE"
+install -Dm644 "$native/runtime/3rdparty/tbb/TBB-LICENSE" "$destination/share/licenses/oneTBB/LICENSE"
+cp -a "$model"/{config.json,generation_config.json,chat_template.jinja,tokenizer_config.json} \
+    "$model"/openvino_{model,tokenizer,detokenizer}.{xml,bin} "$destination/share/hy-mt2/"
 install -Dm644 "$model/LICENSE.txt" "$destination/share/licenses/Hy-MT2/LICENSE.txt"
+install -Dm644 "$stage_dir/../../LICENSE" "$destination/share/licenses/local-translate/LICENSE"
+install -Dm644 "$stage_dir/../../THIRD_PARTY_NOTICES.md" \
+    "$destination/share/licenses/local-translate/THIRD_PARTY_NOTICES.md"
 
 if [[ -n "$intel_driver" ]]; then
-    test -f "$intel_driver/usr/lib/x86_64-linux-gnu/intel-opencl/libigdrcl.so"
-    find "$intel_driver/usr/lib/x86_64-linux-gnu" \( -type f -o -type l \) -name '*.so*'         -exec cp -a -t "$destination/lib" -- {} +
-    cp -a "$intel_driver/usr/share/doc" "$destination/share/licenses/intel-opencl"
+    driver_lib="$intel_driver/usr/lib/x86_64-linux-gnu"
+    compiler_lib="$intel_driver/usr/local/lib"
+    cp -a "$driver_lib"/intel-opencl/libigdrcl.so "$driver_lib"/libigdgmm.so.12* \
+        "$compiler_lib"/libiga64.so.2* "$compiler_lib"/libigc.so.2* \
+        "$compiler_lib"/libigdfcl.so.2* "$compiler_lib"/libopencl-clang2.so.17 \
+        "$destination/lib/"
+    for lib in libigdgmm.so.12 libiga64.so.2 libigc.so.2 libigdfcl.so.2; do
+        if [[ ! -s "$destination/lib/$lib" ]]; then
+            echo "Missing or broken Intel library $lib" >&2
+            exit 1
+        fi
+    done
+    install -Dm644 "$compiler_lib/igc2/NOTICES.txt" "$destination/share/licenses/intel-igc/NOTICES.txt"
+    cp -a "$intel_driver/usr/share/doc" "$destination/share/licenses/intel-compute"
     printf '%s\n' /app/lib/libigdrcl.so > "$destination/etc/OpenCL/vendors/intel.icd"
 fi
 

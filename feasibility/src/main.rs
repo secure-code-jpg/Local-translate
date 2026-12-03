@@ -43,7 +43,9 @@ const CANCEL: Sample = Sample {
     id: "cancel",
     source: "English",
     target: "German",
-    text: "The museum opens early on weekdays. Visitors can buy tickets at the entrance.            The exhibition includes paintings, maps and photographs from several centuries.            Take your time and read the descriptions near each object.",
+    text: "The museum opens early on weekdays. Visitors can buy tickets at the entrance. \
+           The exhibition includes paintings, maps and photographs from several centuries. \
+           Take your time and read the descriptions near each object.",
 };
 
 impl Sample {
@@ -69,6 +71,12 @@ fn run() -> Result<()> {
     let Some(mode) = args.next() else {
         return Err("Usage: local-translator-feasibility cpu|gpu|compare MODEL_DIRECTORY".into());
     };
+    let device = match mode.to_str() {
+        Some("cpu") => Some(DeviceType::CPU),
+        Some("gpu") => Some(DeviceType::from("GPU.0")),
+        Some("compare") => None,
+        _ => return Err("Mode must be cpu, gpu or compare".into()),
+    };
     let Some(model) = args.next() else {
         return Err("Expected the local Hy-MT2 IR directory".into());
     };
@@ -76,24 +84,32 @@ fn run() -> Result<()> {
         return Err("Unexpected argument".into());
     }
     let model = Path::new(&model).canonicalize()?;
+    for component in ["model", "tokenizer", "detokenizer"] {
+        for extension in ["xml", "bin"] {
+            let name = format!("openvino_{component}.{extension}");
+            let metadata = model
+                .join(&name)
+                .metadata()
+                .map_err(|error| format!("Cannot read model artifact {name}: {error}"))?;
+            if !metadata.is_file() || metadata.len() == 0 {
+                return Err(format!("Model artifact {name} must be a nonempty file").into());
+            }
+        }
+    }
     let model = model
         .to_str()
         .ok_or("The model directory must have a UTF-8 path")?;
     openvino_genai::load()?;
 
-    match mode.to_str() {
-        Some("cpu") => measure(model, DeviceType::CPU),
-        Some("gpu") => measure(model, DeviceType::from("GPU.0")),
-        Some("compare") => {
-            let gpu = measure(model, DeviceType::from("GPU.0"));
-            if let Err(error) = &gpu {
-                eprintln!("GPU probe failed: {error}. Running the CPU probe.");
-            }
-            measure(model, DeviceType::CPU)?;
-            gpu
-        }
-        _ => Err("Mode must be cpu, gpu or compare".into()),
+    if let Some(device) = device {
+        return measure(model, device);
     }
+    let gpu = measure(model, DeviceType::from("GPU.0"));
+    if let Err(error) = &gpu {
+        eprintln!("GPU probe failed: {error}. Running the CPU probe.");
+    }
+    measure(model, DeviceType::CPU)?;
+    gpu.map_err(|_| "Comparison is incomplete because the GPU leg failed".into())
 }
 
 fn measure(model: &str, device: DeviceType<'_>) -> Result<()> {
@@ -105,7 +121,12 @@ fn measure(model: &str, device: DeviceType<'_>) -> Result<()> {
     }
 
     let start = Instant::now();
-    let mut pipeline = LlmPipeline::new(model, device.as_ref())?;
+    let mut pipeline = if device == DeviceType::CPU {
+        let properties = [("INFERENCE_NUM_THREADS", "1"), ("NUM_STREAMS", "1")];
+        LlmPipeline::with_properties(model, device.as_ref(), &properties)?
+    } else {
+        LlmPipeline::new(model, device.as_ref())?
+    };
     println!(
         "device={device} model_load_ms={:.1}",
         start.elapsed().as_secs_f64() * 1_000.0
@@ -155,7 +176,6 @@ fn translate(
 }
 
 fn verify_cancellation(pipeline: &mut LlmPipeline, config: &GenerationConfig) -> Result<()> {
-    let started = Instant::now();
     let complete = pipeline.generate(&CANCEL.prompt(), Some(config), None)?;
     let full_tokens = complete.get_perf_metrics()?.get_num_generation_tokens()?;
 
@@ -165,7 +185,9 @@ fn verify_cancellation(pipeline: &mut LlmPipeline, config: &GenerationConfig) ->
         observed.fetch_add(1, Ordering::Relaxed);
         StreamingStatus::Cancel
     });
+    let started = Instant::now();
     let canceled = pipeline.generate(&CANCEL.prompt(), Some(config), Some(&cancel))?;
+    let elapsed = started.elapsed();
     let partial_tokens = canceled.get_perf_metrics()?.get_num_generation_tokens()?;
     let callbacks = callbacks.load(Ordering::Relaxed);
     // The streamer can flush a final fragment after cancellation.
@@ -178,8 +200,8 @@ fn verify_cancellation(pipeline: &mut LlmPipeline, config: &GenerationConfig) ->
     }
     println!(
         "sample=cancel callbacks={callbacks} tokens={partial_tokens} baseline_tokens={full_tokens} \
-         baseline_and_cancel_ms={:.1}",
-        started.elapsed().as_secs_f64() * 1_000.0
+         cancel_request_ms={:.1}",
+        elapsed.as_secs_f64() * 1_000.0
     );
     Ok(())
 }
