@@ -1,15 +1,30 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <component type="desktop-application">
   <id>org.localtranslate.LocalTranslate</id>
-  <name>Local Translate</name>
+  <name>plain translate</name>
   <summary>Offline translator and English dictionary</summary>
   <metadata_license>CC0-1.0</metadata_license>
+  <project_license>AGPL-3.0-only</project_license>
+  <developer id="io.github.secure-code-jpg">
+    <name>secure-code-jpg</name>
+  </developer>
   <description>
-    <p>Translate text between languages and look up English words on your Linux desktop.</p>
-    <p>Translation uses the local Hy-MT2 model. Dictionary entries come from Open English WordNet.</p>
+    <p>Translate text between languages and look up English words on your Linux desktop, without an internet connection.</p>
+    <p>The Translator uses the bundled Hy-MT2 model and supports cancellation with partial results. The Dictionary uses Open English WordNet 2025 for definitions, synonyms, antonyms and example sentences where available.</p>
+    <p>The application runs natively on Wayland and processes text on the device without requiring network or broad filesystem permissions.</p>
   </description>
   <launchable type="desktop-id">org.localtranslate.LocalTranslate.desktop</launchable>
   <url type="homepage">https://github.com/secure-code-jpg/Local-translate</url>
+  <url type="bugtracker">https://github.com/secure-code-jpg/Local-translate/issues</url>
+  <categories>
+    <category>Utility</category>
+  </categories>
+  <keywords>
+    <keyword>translation</keyword>
+    <keyword>dictionary</keyword>
+    <keyword>offline</keyword>
+    <keyword>WordNet</keyword>
+  </keywords>
   <content_rating type="oars-1.1"/>
   <releases>
     <release version="0.1.1" date="2026-12-04">
