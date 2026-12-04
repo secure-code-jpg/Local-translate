@@ -1,4 +1,6 @@
 use std::io;
+use std::num::NonZeroUsize;
+use std::ops::Range;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, SyncSender, TrySendError};
@@ -17,6 +19,7 @@ pub use benchmark::run as run_benchmark;
 pub const MAX_INPUT: usize = 20_000;
 const MAX_SEGMENT_BYTES: usize = 2048;
 const MAX_TOKENS: usize = 1536;
+const MAX_CPU_THREADS: usize = 4;
 const MAX_SEGMENT_OUTPUT: usize = 32 * 1024;
 const MAX_OUTPUT: usize = 128 * 1024;
 const STREAM_REFRESH_INTERVAL: Duration = Duration::from_millis(32);
@@ -300,7 +303,7 @@ fn load_model() -> Result<&'static str, &'static str> {
 
 fn load() -> Result<(LlmPipeline, Device), &'static str> {
     let model = load_model()?;
-    if Path::new("/dev/dri").is_dir()
+    if has_render_node(Path::new("/dev/dri"))
         && let Ok(pipeline) = compile(model, Device::Gpu)
     {
         return Ok((pipeline, Device::Gpu));
@@ -308,6 +311,31 @@ fn load() -> Result<(LlmPipeline, Device), &'static str> {
     compile(model, Device::CpuFallback)
         .map(|pipeline| (pipeline, Device::CpuFallback))
         .map_err(|_| "OpenVINO could not initialize the model on GPU or CPU.")
+}
+
+fn has_render_node(dri: &Path) -> bool {
+    dri.read_dir().is_ok_and(|entries| {
+        entries.flatten().any(|entry| {
+            let name = entry.file_name();
+            let Some(number) = name.as_encoded_bytes().strip_prefix(b"renderD") else {
+                return false;
+            };
+            !number.is_empty() && number.iter().all(u8::is_ascii_digit)
+        })
+    })
+}
+
+fn cpu_threads() -> usize {
+    let available = thread::available_parallelism().map_or(1, NonZeroUsize::get);
+    let preferred = std::env::var("LOCAL_TRANSLATE_CPU_THREADS").ok();
+    cpu_thread_limit(available, preferred.as_deref())
+}
+
+fn cpu_thread_limit(available: usize, preferred: Option<&str>) -> usize {
+    let limit = available.clamp(1, MAX_CPU_THREADS);
+    preferred
+        .and_then(|value| value.parse::<NonZeroUsize>().ok())
+        .map_or(limit, |value| value.get().min(limit))
 }
 
 fn compile(model: &str, device: Device) -> Result<LlmPipeline, SetupError> {
@@ -329,13 +357,9 @@ fn compile(model: &str, device: Device) -> Result<LlmPipeline, SetupError> {
             LlmPipeline::new(model, device.id())
         }
         Device::CpuFallback => {
-            let threads = if thread::available_parallelism().is_ok_and(|count| count.get() > 1) {
-                "2"
-            } else {
-                "1"
-            };
+            let threads = cpu_threads().to_string();
             let properties = [
-                ("INFERENCE_NUM_THREADS", threads),
+                ("INFERENCE_NUM_THREADS", threads.as_str()),
                 ("NUM_STREAMS", "1"),
                 ("ATTENTION_BACKEND", "SDPA"),
             ];
@@ -405,12 +429,31 @@ fn translate_request(
     job: &Arc<Job>,
 ) -> State {
     let mut output = String::new();
+    let mut translated_segments: Vec<(&str, Range<usize>)> = Vec::new();
     for (segment, separator) in source_segments(&input.text) {
-        let prompt = prompt(segment, input.source, input.target);
+        if job.is_canceled() {
+            return State::Canceled;
+        }
         let previous_len = output.len();
-        match generate(pipeline, config, device, &prompt, &output, job) {
-            State::Done { text, .. } => output.push_str(&text),
-            other => return other,
+        if let Some((_, range)) = translated_segments
+            .iter()
+            .find(|(source, _)| *source == segment)
+        {
+            if range.len() > MAX_OUTPUT - previous_len {
+                return State::Failed(
+                    "The translation reached its output limit. Try a shorter passage.",
+                );
+            }
+            output.extend_from_within(range.clone());
+        } else {
+            let prompt = prompt(segment, input.source, input.target);
+            match generate(pipeline, config, device, &prompt, &output, job) {
+                State::Done { text, .. } => output.push_str(&text),
+                other => return other,
+            }
+            if input.text.len() > MAX_SEGMENT_BYTES {
+                translated_segments.push((segment, previous_len..output.len()));
+            }
         }
         if separator.len() > MAX_OUTPUT - output.len() {
             return State::Failed(
@@ -586,6 +629,16 @@ mod tests {
     }
 
     #[test]
+    fn cpu_thread_limit_respects_available_capacity_and_user_limit() {
+        assert_eq!(cpu_thread_limit(2, None), 2);
+        assert_eq!(cpu_thread_limit(12, None), 4);
+        assert_eq!(cpu_thread_limit(12, Some("2")), 2);
+        assert_eq!(cpu_thread_limit(2, Some("4")), 2);
+        assert_eq!(cpu_thread_limit(1, Some("0")), 1);
+        assert_eq!(cpu_thread_limit(12, Some("invalid")), 4);
+    }
+
+    #[test]
     fn stopping_load_and_queued_request_allows_a_replacement() -> io::Result<()> {
         let (load_started, loading) = mpsc::channel();
         let (resume, resume_loading) = mpsc::channel();
@@ -671,16 +724,19 @@ mod tests {
         let chinese = translate("The train leaves tomorrow.", ENGLISH, traditional)?;
         assert!(chinese.contains("火車"), "{chinese}");
         let paragraph_break = "\n".repeat(MAX_SEGMENT_BYTES);
-        let long = format!("De trein vertrekt om 14:35.{paragraph_break}Tot morgen.");
+        let train = "De trein vertrekt om 14:35.";
+        let long = format!("{train}{paragraph_break}Tot morgen.{paragraph_break}{train}");
         let output = translate(&long, DUTCH, ENGLISH)?.to_ascii_lowercase();
-        let (first, last) = output
-            .split_once(&paragraph_break)
-            .expect("preserve the paragraph break");
+        let parts: Vec<_> = output.split(&paragraph_break).collect();
+        let [first, middle, repeated] = parts.as_slice() else {
+            panic!("expected three separate paragraphs");
+        };
         assert!(
             first.contains("train") && first.contains("14:35"),
             "{first}"
         );
-        assert!(last.contains("tomorrow"), "{last}");
+        assert!(middle.contains("tomorrow"), "{middle}");
+        assert_eq!(first, repeated);
 
         let started = Instant::now();
         let short = translate("Tot morgen.", DUTCH, ENGLISH)?;

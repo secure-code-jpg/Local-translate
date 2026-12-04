@@ -1,6 +1,6 @@
 # Desktop Flatpak
 
-The desktop bundle uses Freedesktop Platform and SDK 26.08. It includes Hy-MT2 INT4, the native OpenVINO libraries and Intel OpenCL driver, and the published Open English WordNet 2025 files. Its permissions are Wayland and DRI.
+ The desktop bundle uses Freedesktop Platform and SDK 26.08. It includes Hy-MT2 INT4, the native OpenVINO libraries and Intel OpenCL driver, and the published Open English WordNet 2025 files. Its permissions are Wayland and DRI.
 
 - `OCL_ICD_VENDORS=/app/etc/OpenCL/vendors` tells the OpenCL loader to use the bundled `intel.icd` registration for `/app/lib/libigdrcl.so`.
 - `OPENVINO_TELEMETRY_OPTOUT=1` sets the OpenVINO Telemetry opt-out. The installed Flatpak also omits network access.
@@ -38,6 +38,12 @@ flatpak run --user --command=cat org.localtranslate.LocalTranslate /.flatpak-inf
 flatpak run --user org.localtranslate.LocalTranslate
 ~~~
 
+If the export fails with `flatpak-validate-icon: Permission denied` after Flatpak Builder finishes the app, run the following command from the repository root, then continue with `flatpak build-bundle`. The flag applies to icon validation during export.
+
+~~~sh
+flatpak build-export --disable-sandbox flatpak/repo flatpak/build master
+~~~
+
 ## Check the installed desktop app
 
 Run the installed app in a Wayland session with a hardware Vulkan adapter. Open both tabs and confirm that the installed permission report and the running sandbox metadata show only Wayland and DRI under `[Context]`.
@@ -55,10 +61,13 @@ Install the Platform 26.08 runtime and the refreshed desktop bundle. On KDE, run
 ~~~sh
 flatpak remote-add --user --if-not-exists flathub https://flathub.org/repo/flathub.flatpakrepo
 flatpak install --user flathub org.freedesktop.Platform/x86_64/26.08
-flatpak install --user --reinstall --bundle ./Local-Translate-Intel-Test-x86_64.flatpak
+flatpak install --user --reinstall --bundle ./Local-Translate-x86_64.flatpak
 flatpak run --user org.localtranslate.LocalTranslate --benchmark gpu
 flatpak run --user org.localtranslate.LocalTranslate --benchmark gpu
-flatpak run --user org.localtranslate.LocalTranslate --benchmark cpu
+flatpak run --user --env=LOCAL_TRANSLATE_CPU_THREADS=2 org.localtranslate.LocalTranslate --benchmark cpu
+flatpak run --user --env=LOCAL_TRANSLATE_CPU_THREADS=4 org.localtranslate.LocalTranslate --benchmark cpu
 ~~~
 
 Each run prints the device name, model load time, first-token latency, complete response time and output for the same fixed translations. An explicit GPU run exits with an error if `GPU.0` is unavailable. The second GPU run measures a new process after OpenVINO has had a chance to cache the compiled model in the application's private cache. The GPU driver and KDE Wayland sessions can vary by machine, so include `flatpak --version` and `uname -r` with the results.
+
+The CPU benchmark also prints the selected thread limit. The limit is capped at four and by the CPU capacity available to the process. Run each setting a few times to compare warm latency on your hardware.

@@ -5,7 +5,7 @@ use std::time::Instant;
 use openvino::{Core, DeviceType, PropertyKey};
 use openvino_genai::{Streamer, StreamingStatus};
 
-use super::{Device, compile, generation_config, load_model, prompt};
+use super::{Device, compile, cpu_threads, generation_config, load_model, prompt};
 use crate::languages::{ENGLISH, GERMAN};
 
 pub fn run(device: Device) -> Result<(), Box<dyn Error>> {
@@ -17,6 +17,9 @@ pub fn run(device: Device) -> Result<(), Box<dyn Error>> {
     let core = Core::new()?;
     let name = core.get_property(&DeviceType::from(device.id()), &PropertyKey::DeviceFullName)?;
     println!("device={} name={name}", device.id());
+    if matches!(device, Device::CpuFallback) {
+        println!("cpu_thread_limit={}", cpu_threads());
+    }
 
     let started = Instant::now();
     let mut pipeline = compile(model, device)?;

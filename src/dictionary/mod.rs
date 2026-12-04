@@ -142,7 +142,7 @@ impl WordNet {
             for row in rows.into_iter().filter(|row| seen.insert(*row)) {
                 let (lemma, offsets) = index_entry(part.index_line(row)?, pos)?;
                 for offset in offsets {
-                    let synset = part.synset(offset, pos)?;
+                    let synset = part.synset(offset?, pos)?;
                     meanings.push(self.meaning(pos, lemma, synset)?);
                 }
             }
@@ -202,12 +202,22 @@ fn key(query: &str) -> String {
     if query.len() > MAX_QUERY_BYTES {
         return String::new();
     }
-    query
+    let mut key = String::new();
+    for word in query
         .split(|c: char| c == '_' || c.is_whitespace())
         .filter(|word| !word.is_empty())
-        .collect::<Vec<_>>()
-        .join("_")
-        .to_lowercase()
+    {
+        if !key.is_empty() {
+            key.push('_');
+        }
+        key.push_str(word);
+    }
+    if key.is_ascii() {
+        key.make_ascii_lowercase();
+        key
+    } else {
+        key.to_lowercase()
+    }
 }
 
 struct Part {
@@ -232,6 +242,7 @@ impl Part {
                     return Err(invalid("unsorted lemma index"));
                 }
                 for offset in offsets {
+                    let offset = offset?;
                     let record = line_at(&data, offset)?;
                     if number(record.split_ascii_whitespace().next())? != offset {
                         return Err(invalid("synset offset does not match data"));
@@ -357,7 +368,10 @@ struct Link {
     target: usize,
 }
 
-fn index_entry(line: &str, pos: Pos) -> io::Result<(&str, Vec<usize>)> {
+fn index_entry(
+    line: &str,
+    pos: Pos,
+) -> io::Result<(&str, impl Iterator<Item = io::Result<usize>>)> {
     let mut fields = line.split_ascii_whitespace();
     let lemma = fields.next().ok_or_else(|| invalid("missing lemma"))?;
     if fields.next().and_then(Pos::from_code) != Some(pos) {
@@ -372,20 +386,20 @@ fn index_entry(line: &str, pos: Pos) -> io::Result<(&str, Vec<usize>)> {
         return Err(invalid("inconsistent sense count"));
     }
     number(fields.next())?; // Tagged sense count.
-    let offsets = fields
-        .map(|field| number(Some(field)))
-        .collect::<io::Result<Vec<_>>>()?;
-    if offsets.len() != count {
+    if fields.clone().count() != count {
         return Err(invalid("incorrect synset count"));
     }
-    Ok((lemma, offsets))
+    Ok((lemma, fields.map(|field| number(Some(field)))))
 }
 
 fn read(path: &Path) -> io::Result<String> {
-    let mut bytes = Vec::new();
-    File::open(path)?
-        .take(MAX_FILE_BYTES + 1)
-        .read_to_end(&mut bytes)?;
+    let file = File::open(path)?;
+    let len = file.metadata()?.len();
+    if len > MAX_FILE_BYTES {
+        return Err(invalid("WordNet file is too large"));
+    }
+    let mut bytes = Vec::with_capacity(len as usize);
+    file.take(MAX_FILE_BYTES + 1).read_to_end(&mut bytes)?;
     if bytes.len() as u64 > MAX_FILE_BYTES {
         return Err(invalid("WordNet file is too large"));
     }

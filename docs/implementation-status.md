@@ -69,12 +69,14 @@ Updated 2026-12-04. The desktop translation integration is complete and the x86-
 - The desktop now defaults to Dutch → English and accepts 20,000 UTF-8 bytes per request. Longer passages are translated in order on one loaded pipeline, with smaller segments bounded to 2,048 input bytes each. The app prefers a line break or sentence boundary where possible.
 - The worker keeps the CPU or GPU model loaded after the first request. It reuses the decoding configuration, checks only new streamed text plus enough overlap to catch split markers, and limits refreshes during long output. These changes reduce application overhead. Model residency and hardware inference speed still depend on the device.
 - New script hints produced traditional characters on two Traditional Chinese fixtures. They also stopped the tested Tibetan and Uyghur samples from switching to a different script. Their meaning remains unreliable. Additional prompt variants still mistranslated numbers in several reverse-direction samples. Malformed output with a Unicode replacement character now produces a clear error.
-- CPU fallback now uses two inference threads when the process can use at least two CPUs, with one stream. Controlled Dutch → English probes lowered median cold and warm latency with similar peak resident memory. [CPU measurements](benchmarks.md#dutch-to-english-cpu-thread-comparison)
+- The first CPU fallback tuning pass used two inference threads when the process could use at least two CPUs, with one stream. Controlled Dutch → English probes lowered median cold and warm latency with similar peak resident memory. [CPU measurements](benchmarks.md#dutch-to-english-cpu-thread-comparison)
 
 ## Stop and repeat translations
 
 - Stop and Esc preserve the text already shown and unlock the editor immediately. OpenVINO stops at the next generation callback. If it is initializing the model, initialization can finish in the background. The worker keeps at most one waiting request and drops any waiting request the user has stopped.
 - The worker keeps one successful translation in memory for an identical request and never writes it to disk. The interface moves each available progress update into the text panel once. [Repeat timing](benchmarks.md#repeating-a-completed-translation)
+- Identical segments in one request reuse the text already produced on the selected device. CPU fallback can use up to four available threads in one stream. Without a DRM render node, the desktop skips the Intel GPU initialization attempt. [CPU scaling check](benchmarks.md#cpu-thread-scaling-check)
+- WordNet validates synset offsets without allocating a vector for each index row and uses fewer temporary strings during lookups. [WordNet measurements](benchmarks.md#wordnet-loading-and-lookups)
 
 ## Open work
 

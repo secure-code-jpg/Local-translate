@@ -73,6 +73,22 @@ Both settings returned identical outputs for these Dutch fixtures. The app selec
 
 ## Repeating a completed translation
 
-The v0.1.1 worker test used the same Intel Xeon Platinum 8573C, OpenVINO 2026.5 and two CPU inference threads. From a loaded model, a fresh Dutch → English request for “Tot morgen.” completed in **501 ms**. Five repeats had a median of **5.1 ms** with identical output. With hardened_malloc loaded, the same test measured **495 ms** and **5.1 ms**. The test polls for completion every 5 ms, so the repeat times include that polling delay.
+The v0.1.1 worker test used the same Intel Xeon Platinum 8573C and OpenVINO 2026.5. From a loaded model, a fresh Dutch → English request for “Tot morgen.” completed in **431 ms**. Five repeats had a median of **5.1 ms** with identical output. With hardened_malloc loaded, the same test measured **426 ms** and **5.1 ms**. The test polls for completion every 5 ms, so the repeat times include that polling delay.
 
-The repeat path reuses the most recent successful result when the text and both languages match. New requests still run the model. The same test changed the target to German and verified that it got a new translation.
+The repeat path reuses the most recent successful result when the text and both languages match. The same test changed the target to German to verify a new translation, and checked a long request with a repeated paragraph and preserved line breaks.
+
+## CPU thread scaling check
+
+The Intel Xeon workspace exposed three logical CPUs with a two-CPU quota. Fresh processes used the same INT4 model, SDPA and one stream. Two-thread runs bracketed one three-thread request and one four-thread request. The numbers are elapsed milliseconds. The thread count is a requested limit.
+
+| Requested threads | First train request | Warm train repeat | Warm short request |
+| --- | ---: | ---: | ---: |
+| 2, median of two runs | 9,166 | 2,352 | 770 |
+| 3 | 8,698 | 2,247 | 744 |
+| 4 | 8,708 | 2,355 | 772 |
+
+The fixture outputs matched and peak RSS differed by less than 1 MiB. The workspace did not show a consistent warm speed gain under its quota. The app allows up to four available threads, and `LOCAL_TRANSLATE_CPU_THREADS` can set a lower limit. [Commands for hardware comparisons](../flatpak/README.md#measure-translation-on-fedora)
+
+## WordNet loading and lookups
+
+An optimized Rust harness on the same host loaded the pinned WordNet dataset and ran 640 lookups over eight queries per sample. The four runs followed baseline, optimized, optimized, baseline order, with 12 samples per run and the filesystem cache already warm. The median of the load medians went from **49.9 ms to 45.8 ms**. The lookup batch went from **16.7 ms to 13.9 ms**. The result checksums matched across both configurations.
