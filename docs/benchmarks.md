@@ -52,3 +52,7 @@ On the same Intel Xeon Platinum 8573C workspace, separate processes translated f
 | Stateful SDPA | 2,170 ms | 10,963 ms | 383 ms | 1,220 ms |
 
 The outputs matched across the train fixture, reverse translation, embedded instruction, repeat and short phrase. The SDPA path reduces the cold-start delay on this host. Warm completion still depends on how many tokens the model generates. The desktop benchmark reports the same phases for the installed CPU and Intel GPU implementations. [Run the desktop benchmark](../flatpak/README.md#measure-translation-on-fedora)
+
+The refreshed app's Intel CPU benchmark was also run inside Freedesktop Platform 26.08 while the bundle was compressing. Model initialization took 3,033 ms. The first train translation took 18,516 ms to its first token and 22,903 ms to complete. The warm short phrase took 581 ms to its first token and 2,563 ms to complete. The canceled train translation stopped after 3 of 29 tokens and the next full translation matched the original.
+
+A fresh installation from the portable bundle was benchmarked under Flatpak 1.18.6 after compression finished. Model initialization took 2,316 ms. The first train translation took 13,056 ms to its first token and 16,127 ms to complete after initialization. The warm short phrase took 395 ms to its first token and 1,235 ms to complete. The repeated train fixture completed in 3,541 ms, and cancellation again stopped after 3 of 29 tokens.

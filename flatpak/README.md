@@ -53,6 +53,7 @@ On an Intel GPU host, also run the installed feasibility probe to exercise both 
 Install the Platform 26.08 runtime and the refreshed desktop bundle. On KDE, run the graphical app from a Plasma Wayland session. The benchmark itself can run from a terminal.
 
 ~~~sh
+flatpak remote-add --user --if-not-exists flathub https://flathub.org/repo/flathub.flatpakrepo
 flatpak install --user flathub org.freedesktop.Platform/x86_64/26.08
 flatpak install --user --reinstall --bundle ./Local-Translate-Intel-Test-x86_64.flatpak
 flatpak run --user org.localtranslate.LocalTranslate --benchmark gpu

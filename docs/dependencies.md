@@ -13,6 +13,8 @@ The candidate versions were checked against Linux x86-64 on 2026-12-03.
 
 [eframe release](https://crates.io/crates/eframe/0.38.0) · [wgpu release](https://crates.io/crates/wgpu/30.0.2) · [OpenVINO Rust release](https://crates.io/crates/openvino-genai/0.11.2) · [OpenVINO GenAI release](https://github.com/openvinotoolkit/openvino.genai/releases/tag/2026.5.0.0)
 
+The 2026-12-04 Intel refresh targets Freedesktop Platform and SDK 26.08. Flathub advertised 25.08 and 26.08 as stable branches. The published stable Rust toolchain, eframe, wgpu, OpenVINO Rust bindings and OpenVINO GenAI versions matched the project's pins. Tencent's current model revision also matched the pinned Hy-MT2 weights. [Freedesktop SDK 26.08](https://gitlab.com/freedesktop-sdk/freedesktop-sdk/-/tree/freedesktop-sdk-26.08.0) · [Intel Compute Runtime 26.44.40734.8](https://github.com/intel/compute-runtime/releases/tag/26.44.40734.8) · [Intel Graphics Compiler 2.43.9](https://github.com/intel/intel-graphics-compiler/releases/tag/v2.43.9)
+
 ## Wayland-only blocker
 
 - `eframe/accesskit` activates `egui-winit/accesskit`. That crate uses default features on `accesskit_winit 0.34.2`, which enables `winit/x11` and adds `x11-dl` and `x11rb`. Cargo features are additive, so setting `default-features = false` on eframe cannot turn this edge off. Egui-winit 0.37 uses the same default-feature pattern. [egui-winit manifest](https://docs.rs/crate/egui-winit/0.38.0/source/Cargo.toml) · [AccessKit feature list](https://docs.rs/crate/accesskit_winit/0.34.2/features)
