@@ -85,7 +85,38 @@ impl Translator {
             self.status.clear();
         }
 
-        let panel_height = (ui.available_height() - 120.0).max(100.0);
+        let translate = ui
+            .horizontal(|ui| {
+                let clicked = if let Some(job) = &self.active {
+                    if ui
+                        .add_enabled(!job.is_canceled(), egui::Button::new("Cancel"))
+                        .clicked()
+                    {
+                        job.cancel();
+                        self.status = "Canceling…".into();
+                    }
+                    false
+                } else {
+                    ui.add_enabled(
+                        !self.source.trim().is_empty()
+                            && self.source.len() <= translation::MAX_INPUT,
+                        egui::Button::new("Translate"),
+                    )
+                    .on_hover_text("Ctrl+Enter")
+                    .clicked()
+                };
+                ui.label(if self.source.len() > translation::MAX_INPUT {
+                    "Source exceeds the 2,048-byte limit."
+                } else if self.status.is_empty() {
+                    "Ready"
+                } else {
+                    &self.status
+                });
+                clicked
+            })
+            .inner;
+
+        let panel_height = (ui.available_height() - 65.0).max(100.0);
         ui.columns(2, |columns| {
             let source = &mut columns[0];
             let label = source.label("Source text");
@@ -135,38 +166,9 @@ impl Translator {
                 }
             });
         });
-
-        ui.horizontal(|ui| {
-            ui.label(if self.source.len() > translation::MAX_INPUT {
-                "Source exceeds the 2,048-byte limit."
-            } else if self.status.is_empty() {
-                "Ready"
-            } else {
-                &self.status
-            });
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if let Some(job) = &self.active {
-                    if ui
-                        .add_enabled(!job.is_canceled(), egui::Button::new("Cancel"))
-                        .clicked()
-                    {
-                        job.cancel();
-                        self.status = "Canceling…".into();
-                    }
-                } else if ui
-                    .add_enabled(
-                        !self.source.trim().is_empty()
-                            && self.source.len() <= translation::MAX_INPUT,
-                        egui::Button::new("Translate"),
-                    )
-                    .on_hover_text("Ctrl+Enter")
-                    .clicked()
-                    || shortcut
-                {
-                    self.start(ui.ctx());
-                }
-            });
-        });
+        if translate || shortcut {
+            self.start(ui.ctx());
+        }
     }
 
     fn start(&mut self, context: &egui::Context) {
@@ -315,6 +317,7 @@ mod tests {
         let context = egui::Context::default();
         let bounds = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(540.0, 360.0));
         let mut translator = Translator::default();
+        translator.source = "Text to translate. ".repeat(100);
         let frame = context.run_ui(
             egui::RawInput {
                 screen_rect: Some(bounds),
@@ -325,9 +328,17 @@ mod tests {
                 assert!(ui.min_rect().max.x <= bounds.max.x);
             },
         );
-        let painted = !frame.shapes.is_empty();
+        let button_is_visible = frame.shapes.iter().any(|clipped| {
+            let egui::Shape::Text(text) = &clipped.shape else {
+                return false;
+            };
+            let rect = text.galley.rect.translate(text.pos.to_vec2());
+            text.galley.text() == "Translate"
+                && bounds.contains_rect(rect)
+                && clipped.clip_rect.contains_rect(rect)
+        });
         frame.drop_without_applying_deltas();
-        assert!(painted);
+        assert!(button_is_visible, "the Translate button must be visible");
     }
 
     #[test]

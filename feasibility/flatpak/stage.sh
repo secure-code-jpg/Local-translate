@@ -54,6 +54,8 @@ install -Dm755 "$probe" "$destination/bin/$command_name"
 
 native="$temp_dir/native"
 mkdir -p "$native"
+# Load oneTBB without its optional topology plugin. Intel's bundled hwloc
+# can free memory through glibc when the host uses hardened_malloc.
 tar -xzf "$archive" -C "$native" --strip-components=1 --wildcards \
     '*/runtime/lib/intel64/libopenvino.so*' \
     '*/runtime/lib/intel64/libopenvino_c.so*' \
@@ -66,8 +68,6 @@ tar -xzf "$archive" -C "$native" --strip-components=1 --wildcards \
     '*/runtime/lib/intel64/libopenvino_tokenizers.so' \
     '*/runtime/3rdparty/tbb/lib/libtbb.so*' \
     '*/runtime/3rdparty/tbb/lib/libtbbmalloc.so*' \
-    '*/runtime/3rdparty/tbb/lib/libtbbbind_2_5.so*' \
-    '*/runtime/3rdparty/tbb/lib/libhwloc.so*' \
     '*/runtime/3rdparty/tbb/TBB-LICENSE' \
     '*/docs/licensing' \
     '*/docs/openvino_tokenizers/LICENSE'

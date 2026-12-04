@@ -59,6 +59,11 @@ Updated 2026-12-04. The desktop translation integration is complete and the x86-
 - The Intel test bundle contains the app from source commit `6eb1f68` and Flatpak export commit `bc593c143ac7f5a8a98ed8f9605b7fa41e57869f7f6e795adb702cfeac7dc475`. `Local-Translate-Intel-Test-x86_64.flatpak` is 958,894,264 bytes. Its SHA-256 is `2a6099258d841259072b4292ef5fec7f230384bbf2ed5be16dec2ce6fc13b47e`.
 - A fresh installation from that exact file passed under Flatpak 1.18.6. It matched the exported commit and pinned model and tokenizer hashes. The effective sandbox still exposes only Wayland and DRI, and its private cache is writable. The offline CPU benchmark passed again.
 
+## Secureblue follow-up
+
+- Moved the Translate and Cancel controls above the scrolling text panes. The small-window layout test checks that the Translate button is visible with text in the editor.
+- Reproduced Secureblue's exit-134 CPU crash using hardened_malloc. The native stack reached glibc's free through the bundled hwloc library during oneTBB topology initialization. Staging now omits oneTBB's optional topology plug-in and hwloc. The CPU benchmark passed with hardened_malloc still loaded and those libraries omitted. The physical Intel GPU path still requires a hardware run.
+
 ## Open work
 
 | Work | Evidence or decision needed |
