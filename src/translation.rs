@@ -1,3 +1,4 @@
+use std::collections::VecDeque;
 use std::io;
 use std::num::NonZeroUsize;
 use std::ops::Range;
@@ -22,6 +23,7 @@ const MAX_TOKENS: usize = 1536;
 const MAX_CPU_THREADS: usize = 4;
 const MAX_SEGMENT_OUTPUT: usize = 32 * 1024;
 const MAX_OUTPUT: usize = 128 * 1024;
+const MAX_RECENT_RESULTS: usize = 4;
 const STREAM_REFRESH_INTERVAL: Duration = Duration::from_millis(32);
 const MARKERS: &[&str] = &["<｜", "<think", "</think", "<|", "[INST]", "[/INST]"];
 const MARKER_STARTS: [char; 2] = ['<', '['];
@@ -79,11 +81,14 @@ impl Job {
     }
 
     fn publish(&self, state: State) {
-        *self
+        let previous = self
             .update
             .lock()
-            .unwrap_or_else(|error| error.into_inner()) = Some(state);
-        self.repaint.request_repaint();
+            .unwrap_or_else(|error| error.into_inner())
+            .replace(state);
+        if previous.is_none() {
+            self.repaint.request_repaint();
+        }
     }
 
     fn finish(&self, state: State) {
@@ -135,7 +140,7 @@ impl Worker {
             .name("hy-mt2".into())
             .spawn(move || {
                 let mut pipeline = None;
-                let mut last_result: Option<(Input, Device, String)> = None;
+                let mut recent_results: VecDeque<(Input, Device, String)> = VecDeque::new();
                 while let Ok(wake) = receiver.recv() {
                     let request = inbox
                         .lock()
@@ -146,13 +151,17 @@ impl Worker {
                             job.publish(State::Canceled);
                             continue;
                         }
-                        if let Some((previous, device, text)) = &last_result
-                            && previous == input
+                        if let Some(position) = recent_results
+                            .iter()
+                            .position(|(previous, _, _)| previous == input)
+                            && let Some(result) = recent_results.remove(position)
                         {
+                            let (_, device, text) = &result;
                             job.finish(State::Done {
                                 device: *device,
                                 text: text.clone(),
                             });
+                            recent_results.push_front(result);
                             continue;
                         }
                     } else if matches!(wake, Wake::Translate) {
@@ -182,7 +191,10 @@ impl Worker {
                         if let State::Done { text, .. } = &result
                             && !job.is_canceled()
                         {
-                            last_result = Some((input, *device, text.clone()));
+                            if recent_results.len() == MAX_RECENT_RESULTS {
+                                recent_results.pop_back();
+                            }
+                            recent_results.push_front((input, *device, text.clone()));
                         }
                         job.finish(result);
                     }
@@ -819,6 +831,12 @@ mod tests {
         );
         let german = translate("Tot morgen.", DUTCH, GERMAN)?;
         assert!(german.to_ascii_lowercase().contains("morgen"), "{german}");
+        let started = Instant::now();
+        assert_eq!(translate("Tot morgen.", DUTCH, ENGLISH)?, short);
+        eprintln!(
+            "cached_after_language_switch_ms={:.1}",
+            started.elapsed().as_secs_f64() * 1000.0
+        );
         assert!(
             ready.try_recv().is_err(),
             "translation must reuse the prepared model"

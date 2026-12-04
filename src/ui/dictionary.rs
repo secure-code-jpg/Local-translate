@@ -19,6 +19,7 @@ enum Data {
 pub struct Dictionary {
     query: String,
     data: Data,
+    search: Option<Search>,
 }
 
 impl Dictionary {
@@ -46,33 +47,36 @@ impl Dictionary {
             }
             Data::Ready(index) => {
                 if self.query.len() > MAX_QUERY_BYTES {
+                    self.search = None;
                     ui.label("Enter a shorter word or phrase.");
                     return;
                 }
                 if self.query.trim().is_empty() {
+                    self.search = None;
                     ui.label("Type a word or phrase to look it up.");
                     return;
                 }
-                let suggestions = index.suggest(&self.query, 8);
+                let search = cached_search(&mut self.search, index, &self.query);
                 ui.horizontal_wrapped(|ui| {
-                    for word in suggestions {
-                        if ui.button(display(word)).clicked() {
-                            self.query = display(word);
+                    for word in &search.suggestions {
+                        if ui.button(word.as_str()).clicked() {
+                            self.query.clone_from(word);
                             editor.request_focus();
                         }
                     }
                 });
-                match index.lookup(&self.query) {
-                    Ok(meanings) if meanings.is_empty() => {
+                let search = cached_search(&mut self.search, index, &self.query);
+                match &search.lines {
+                    Some(lines) if lines.is_empty() => {
                         ui.label("No WordNet entries found.");
                     }
-                    Ok(meanings) => {
+                    Some(lines) => {
                         egui::ScrollArea::vertical()
                             .id_salt("wordnet-results")
-                            .show(ui, |ui| show_meanings(ui, &meanings))
+                            .show(ui, |ui| show_lines(ui, lines))
                             .inner
                     }
-                    Err(_) => {
+                    None => {
                         ui.label("This WordNet entry could not be read.");
                     }
                 }
@@ -107,47 +111,127 @@ impl Dictionary {
     }
 }
 
-fn show_meanings(ui: &mut egui::Ui, meanings: &[Meaning<'_>]) {
-    ui.style_mut().interaction.selectable_labels = true;
+struct Search {
+    query: String,
+    suggestions: Vec<String>,
+    lines: Option<Vec<Line>>,
+}
+
+enum Line {
+    Heading(&'static str),
+    Bold(String),
+    Text(String),
+    Space,
+}
+
+fn cached_search<'a>(cache: &'a mut Option<Search>, index: &WordNet, query: &str) -> &'a Search {
+    if cache.as_ref().is_some_and(|search| search.query != query) {
+        *cache = None;
+    }
+    cache.get_or_insert_with(|| Search {
+        query: query.to_owned(),
+        suggestions: index.suggest(query, 8).into_iter().map(display).collect(),
+        lines: index.lookup(query).ok().map(format_meanings),
+    })
+}
+
+fn format_meanings(meanings: Vec<Meaning<'_>>) -> Vec<Line> {
+    let mut lines = Vec::new();
     let mut previous_pos = None;
     let mut previous_lemma = "";
     let mut number = 0;
     for meaning in meanings {
         if previous_pos != Some(meaning.pos) {
-            ui.heading(meaning.pos.label());
+            lines.push(Line::Heading(meaning.pos.label()));
             previous_pos = Some(meaning.pos);
             previous_lemma = "";
         }
         if previous_lemma != meaning.lemma {
-            ui.label(egui::RichText::new(display(meaning.lemma)).strong());
+            lines.push(Line::Bold(display(meaning.lemma)));
             previous_lemma = meaning.lemma;
             number = 0;
         }
         number += 1;
-        ui.label(format!("{number}. {}", meaning.definition));
-        terms(ui, "Synonyms", &meaning.synonyms);
-        terms(ui, "Antonyms", &meaning.antonyms);
+        lines.push(Line::Text(format!("{number}. {}", meaning.definition)));
+        append_terms(&mut lines, "Synonyms", &meaning.synonyms);
+        append_terms(&mut lines, "Antonyms", &meaning.antonyms);
         if !meaning.examples.is_empty() {
-            ui.label(egui::RichText::new("Examples").strong());
-            for example in &meaning.examples {
-                ui.label(*example);
-            }
+            lines.push(Line::Bold("Examples".to_owned()));
+            lines.extend(
+                meaning
+                    .examples
+                    .into_iter()
+                    .map(|example| Line::Text(example.to_owned())),
+            );
         }
-        ui.add_space(6.0);
+        lines.push(Line::Space);
+    }
+    lines
+}
+
+fn append_terms(lines: &mut Vec<Line>, label: &str, terms: &[&str]) {
+    if let Some((first, rest)) = terms.split_first() {
+        let mut line = format!("{label}  {first}");
+        for term in rest {
+            line.push_str(", ");
+            line.push_str(term);
+        }
+        lines.push(Line::Text(display(&line)));
     }
 }
 
-fn terms(ui: &mut egui::Ui, label: &str, terms: &[&str]) {
-    if !terms.is_empty() {
-        let terms = terms
-            .iter()
-            .map(|term| display(term))
-            .collect::<Vec<_>>()
-            .join(", ");
-        ui.label(format!("{label}  {terms}"));
+fn show_lines(ui: &mut egui::Ui, lines: &[Line]) {
+    ui.style_mut().interaction.selectable_labels = true;
+    for line in lines {
+        match line {
+            Line::Heading(text) => {
+                ui.heading(*text);
+            }
+            Line::Bold(text) => {
+                ui.label(egui::RichText::new(text.as_str()).strong());
+            }
+            Line::Text(text) => {
+                ui.label(text.as_str());
+            }
+            Line::Space => ui.add_space(6.0),
+        }
     }
 }
 
 fn display(word: &str) -> String {
     word.replace('_', " ")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    #[ignore = "requires the prepared WordNet files"]
+    fn dictionary_cache_refreshes_when_a_suggestion_changes_the_query() -> io::Result<()> {
+        let index = WordNet::installed()?;
+        let mut cache = None;
+        let search = cached_search(&mut cache, &index, "ice cr");
+        let suggestion = search
+            .suggestions
+            .iter()
+            .find(|word| word.as_str() == "ice cream")
+            .cloned()
+            .ok_or_else(|| io::Error::other("expected an ice cream suggestion"))?;
+        assert!(search.lines.as_ref().is_some_and(Vec::is_empty));
+
+        let matches = cached_search(&mut cache, &index, &suggestion);
+        assert!(matches.lines.as_ref().is_some_and(|lines| {
+            lines
+                .iter()
+                .any(|line| matches!(line, Line::Bold(word) if word == "ice cream"))
+        }));
+        assert!(
+            cached_search(&mut cache, &index, "notarealwordxyz")
+                .lines
+                .as_ref()
+                .is_some_and(Vec::is_empty)
+        );
+        Ok(())
+    }
 }

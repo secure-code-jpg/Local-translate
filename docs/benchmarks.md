@@ -77,6 +77,8 @@ The v0.1.1 worker test used the same Intel Xeon Platinum 8573C and OpenVINO 2026
 
 The repeat path reuses the most recent successful result when the text and both languages match. The same test changed the target to German to verify a new translation, and checked a long request with a repeated paragraph and preserved line breaks.
 
+A follow-up expanded the in-memory cache to four recent results. The same warm CPU fixture took **551 ms** for the first Dutch → English translation. After switching the target to German and back, the cached English result took **5.1 ms**, including the polling interval. The test ran with hardened_malloc.
+
 ## CPU thread scaling check
 
 The Intel Xeon workspace exposed three logical CPUs with a two-CPU quota. Fresh processes used the same INT4 model, SDPA and one stream. Two-thread runs bracketed one three-thread request and one four-thread request. The numbers are elapsed milliseconds. The thread count is a requested limit.
