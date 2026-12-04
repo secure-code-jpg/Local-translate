@@ -89,8 +89,11 @@ if [[ -n "$intel_driver" ]]; then
     compiler_lib="$intel_driver/usr/local/lib"
     cp -a "$driver_lib"/intel-opencl/libigdrcl.so "$driver_lib"/libigdgmm.so.12* \
         "$compiler_lib"/libiga64.so.2* "$compiler_lib"/libigc.so.2* \
-        "$compiler_lib"/libigdfcl.so.2* "$compiler_lib"/libopencl-clang2.so.17 \
+        "$compiler_lib"/libigdfcl.so.2* "$compiler_lib"/libopencl-clang2.so.* \
         "$destination/lib/"
+    if [[ -f "$compiler_lib/libigc-clang.so" ]]; then
+        cp -a "$compiler_lib"/libigc-clang.so* "$destination/lib/"
+    fi
     for lib in libigdgmm.so.12 libiga64.so.2 libigc.so.2 libigdfcl.so.2; do
         if [[ ! -s "$destination/lib/$lib" ]]; then
             echo "Missing or broken Intel library $lib" >&2

@@ -19,6 +19,29 @@ pub const APP_ID: &str = "org.localtranslate.LocalTranslate";
 const TITLE: &str = "Local Translate";
 
 fn main() -> ExitCode {
+    let mut args = std::env::args_os().skip(1);
+    if args.next().is_some_and(|arg| arg == "--benchmark") {
+        let mode = args.next();
+        let device = match (
+            mode.as_deref().and_then(std::ffi::OsStr::to_str),
+            args.next(),
+        ) {
+            (Some("gpu"), None) => translation::Device::Gpu,
+            (Some("cpu"), None) => translation::Device::CpuFallback,
+            _ => {
+                eprintln!("Usage: local-translate --benchmark cpu|gpu");
+                return ExitCode::FAILURE;
+            }
+        };
+        return match translation::run_benchmark(device) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(error) => {
+                eprintln!("Translation benchmark failed: {error}");
+                ExitCode::FAILURE
+            }
+        };
+    }
+
     let result = eframe::run_native(
         TITLE,
         native_options(),

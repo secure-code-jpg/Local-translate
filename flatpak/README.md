@@ -1,6 +1,9 @@
 # Desktop Flatpak
 
-The desktop bundle uses Freedesktop Platform and SDK 25.08. It includes Hy-MT2 INT4, the native OpenVINO libraries and Intel OpenCL driver, and the published Open English WordNet 2025 files. Its permissions are Wayland and DRI. The manifest also sets the packaged OpenCL ICD directory and the OpenVINO telemetry opt-out.
+The desktop bundle uses Freedesktop Platform and SDK 26.08. It includes Hy-MT2 INT4, the native OpenVINO libraries and Intel OpenCL driver, and the published Open English WordNet 2025 files. Its permissions are Wayland and DRI.
+
+- `OCL_ICD_VENDORS=/app/etc/OpenCL/vendors` tells the OpenCL loader to use the bundled `intel.icd` registration for `/app/lib/libigdrcl.so`.
+- `OPENVINO_TELEMETRY_OPTOUT=1` sets the OpenVINO Telemetry opt-out. The installed Flatpak also omits network access.
 
 ## Prepare the desktop build
 
@@ -44,3 +47,17 @@ Run the installed app in a Wayland session with a hardware Vulkan adapter. Open 
 - Repeat a short translation and a word lookup with the host offline. Check whether the installed app starts and shuts down cleanly.
 
 On an Intel GPU host, also run the installed feasibility probe to exercise both inference devices and compare the fixture results. [Installed probe instructions](../feasibility/README.md)
+
+## Measure translation on Fedora
+
+Install the Platform 26.08 runtime and the refreshed desktop bundle. On KDE, run the graphical app from a Plasma Wayland session. The benchmark itself can run from a terminal.
+
+~~~sh
+flatpak install --user flathub org.freedesktop.Platform/x86_64/26.08
+flatpak install --user --reinstall --bundle ./Local-Translate-Intel-Test-x86_64.flatpak
+flatpak run --user org.localtranslate.LocalTranslate --benchmark gpu
+flatpak run --user org.localtranslate.LocalTranslate --benchmark gpu
+flatpak run --user org.localtranslate.LocalTranslate --benchmark cpu
+~~~
+
+Each run prints the device name, model load time, first-token latency, complete response time and output for the same fixed translations. An explicit GPU run exits with an error if `GPU.0` is unavailable. The second GPU run measures a new process after OpenVINO has had a chance to cache the compiled model in the application's private cache. The GPU driver and KDE Wayland sessions can vary by machine, so include `flatpak --version` and `uname -r` with the results.

@@ -6,9 +6,12 @@ use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 
 use eframe::egui;
-use openvino_genai::{LlmPipeline, Streamer, StreamingStatus};
+use openvino_genai::{GenerationConfig, LlmPipeline, SetupError, Streamer, StreamingStatus};
 
 use crate::languages::Language;
+
+mod benchmark;
+pub use benchmark::run as run_benchmark;
 
 pub const MAX_INPUT: usize = 2048;
 const MAX_TOKENS: usize = 1536;
@@ -31,6 +34,13 @@ pub enum Device {
 }
 
 impl Device {
+    fn id(self) -> &'static str {
+        match self {
+            Self::Gpu => "GPU.0",
+            Self::CpuFallback => "CPU",
+        }
+    }
+
     pub fn label(self) -> &'static str {
         match self {
             Self::Gpu => "Intel GPU",
@@ -131,10 +141,7 @@ impl Worker {
         if text.contains('\0') || MARKERS.iter().any(|marker| text.contains(marker)) {
             return Err("The source contains reserved model characters.");
         }
-        let prompt = format!(
-            "Translate the following text from {} into {}. Note that you should only output the translated result without any additional explanation:\n\n{text}",
-            source.model_name, target.model_name,
-        );
+        let prompt = prompt(text, source, target);
         let job = Arc::new(Job {
             canceled: AtomicBool::new(false),
             state: Mutex::new(State::Loading),
@@ -160,7 +167,14 @@ impl Drop for Worker {
     }
 }
 
-fn load() -> Result<(LlmPipeline, Device), &'static str> {
+fn prompt(text: &str, source: Language, target: Language) -> String {
+    format!(
+        "Translate the following text from {} into {}. Note that you should only output the translated result without any additional explanation:\n\n{text}",
+        source.model_name, target.model_name,
+    )
+}
+
+fn load_model() -> Result<&'static str, &'static str> {
     let packaged = Path::new("/.flatpak-info").exists();
     let model = if packaged {
         "/app/share/hy-mt2"
@@ -188,20 +202,62 @@ fn load() -> Result<(LlmPipeline, Device), &'static str> {
         openvino_genai::load()
     }
     .map_err(|_| "OpenVINO GenAI could not load.")?;
-    load_pipeline(model)
+    Ok(model)
 }
 
-fn load_pipeline(model: &str) -> Result<(LlmPipeline, Device), &'static str> {
-    if let Ok(pipeline) = LlmPipeline::new(model, "GPU.0") {
+fn load() -> Result<(LlmPipeline, Device), &'static str> {
+    let model = load_model()?;
+    if Path::new("/dev/dri").is_dir()
+        && let Ok(pipeline) = compile(model, Device::Gpu)
+    {
         return Ok((pipeline, Device::Gpu));
     }
-    LlmPipeline::with_properties(
-        model,
-        "CPU",
-        &[("INFERENCE_NUM_THREADS", "1"), ("NUM_STREAMS", "1")],
-    )
-    .map(|pipeline| (pipeline, Device::CpuFallback))
-    .map_err(|_| "OpenVINO could not initialize the model on GPU or CPU.")
+    compile(model, Device::CpuFallback)
+        .map(|pipeline| (pipeline, Device::CpuFallback))
+        .map_err(|_| "OpenVINO could not initialize the model on GPU or CPU.")
+}
+
+fn compile(model: &str, device: Device) -> Result<LlmPipeline, SetupError> {
+    match device {
+        Device::Gpu => {
+            // Flatpak gives the application a private XDG cache that survives a restart.
+            if Path::new("/.flatpak-info").is_file()
+                && let Ok(root) = std::env::var("XDG_CACHE_HOME")
+                && Path::new(&root).is_absolute()
+                && let Some(cache) = Path::new(&root).join("hy-mt2-gpu").to_str()
+                && let Ok(pipeline) = LlmPipeline::with_properties(
+                    model,
+                    device.id(),
+                    &[("CACHE_DIR", cache), ("CACHE_MODE", "OPTIMIZE_SIZE")],
+                )
+            {
+                return Ok(pipeline);
+            }
+            LlmPipeline::new(model, device.id())
+        }
+        Device::CpuFallback => {
+            let properties = [
+                ("INFERENCE_NUM_THREADS", "1"),
+                ("NUM_STREAMS", "1"),
+                ("ATTENTION_BACKEND", "SDPA"),
+            ];
+            LlmPipeline::with_properties(model, device.id(), &properties)
+                .or_else(|_| LlmPipeline::with_properties(model, device.id(), &properties[..2]))
+        }
+    }
+}
+
+fn generation_config(pipeline: &LlmPipeline) -> Result<GenerationConfig, &'static str> {
+    let mut config = pipeline
+        .get_generation_config()
+        .map_err(|_| "The model configuration could not be read.")?;
+    config
+        .set_do_sample(false)
+        .and_then(|_| config.set_num_beams(1))
+        .and_then(|_| config.set_max_new_tokens(MAX_TOKENS))
+        .and_then(|_| config.validate())
+        .map_err(|_| "The model configuration is incompatible.")?;
+    Ok(config)
 }
 
 fn generate(
@@ -214,18 +270,10 @@ fn generate(
     if job.is_canceled() {
         return State::Canceled;
     }
-    let Ok(mut config) = pipeline.get_generation_config() else {
-        return State::Failed("The model configuration could not be read.");
+    let config = match generation_config(pipeline) {
+        Ok(config) => config,
+        Err(message) => return State::Failed(message),
     };
-    if config
-        .set_do_sample(false)
-        .and_then(|_| config.set_num_beams(1))
-        .and_then(|_| config.set_max_new_tokens(MAX_TOKENS))
-        .and_then(|_| config.validate())
-        .is_err()
-    {
-        return State::Failed("The model configuration is incompatible.");
-    }
 
     job.set(
         State::Running {

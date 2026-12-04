@@ -45,7 +45,16 @@ Updated 2026-12-04. The desktop translation integration is complete and the x86-
 - Added the desktop Flatpak manifest and staging mode. The sandbox permissions stay limited to Wayland and DRI. The manifest also sets environment configuration for the packaged Intel ICD and telemetry opt-out.
 - The locked offline release build and Clippy passed. All six optimized tests passed. In a separate network-isolated Bubblewrap check, the translation worker loaded the staged model and native libraries from `/app` and passed the real translation fixtures again. The dictionary opened its staged installation path and returned the expected results for regular and inflected forms, antonyms, suggestions and an unknown word.
 - Exported the optimized x86-64 app using Flatpak 1.16.6. Checked the exported permission metadata, optimized executable, model, WordNet index and launcher icon.
-- Built `Local-Translate-x86_64.flatpak` from source commit `7ef3331`. The bundle is 925,233,184 bytes and its SHA-256 is `7539f05153f797541848896ff20a8e5ad6c5911d3a1cc7d5c0eb04f631e8c9fc`. The application install check is pending.
+- Built `Local-Translate-x86_64.flatpak` from source commit `7ef3331`. The compressed bundle is 925,233,184 bytes and its SHA-256 is `7539f05153f797541848896ff20a8e5ad6c5911d3a1cc7d5c0eb04f631e8c9fc`. The installed app contains about 1.41 GB of files before the separate Flatpak runtime. The INT4 model weights account for 924,018,864 bytes.
+- Installed the release bundle and matched the app commit, executable, tokenizer, model, and WordNet payload to the export. Verified the effective permissions from inside the installed Flatpak sandbox. Its permission context contains only Wayland and DRI.
+- The installed v0.1.0 sandbox passed CPU translation, cancellation, repeat-request isolation and representative WordNet checks. The network namespace contained only loopback. A separate English-to-German sample passed after unsetting the telemetry opt-out inside the test process. The graphical launch reported that the host lacked a Wayland display.
+- The installed v0.1.0 model was exercised with English in both directions across the language registry, plus four direct pairs. Short probes exposed wrong script or language for Traditional Chinese, Tibetan, Mongolian and Uyghur on some inputs, malformed Khmer output, and number or meaning changes in several reverse translations. The reverse directions included independent samples where the round trips exposed issues. These results are limitations of the tested model and prompts.
+
+## Intel inference refresh
+
+- Updated the build target to Freedesktop Platform and SDK 26.08, the newest stable branch advertised by Flathub on 2026-12-04. Updated the bundled Intel Compute Runtime to 26.44.40734.8 with its matching Graphics Compiler 2.43.9 and GmmLib 22.10.2. The downloaded packages matched the release digests.
+- Kept a single CPU stream and inference thread. Selected OpenVINO's stateful SDPA attention backend after comparing it with the v0.1.0 default on Intel Xeon. The same pinned weights and translation prompts were used.
+- Configured GPU compilation caching in the app's private Flatpak cache, with weightless caching when supported. GPU initialization can retry with the ordinary configuration before falling back to CPU. The standalone benchmark selects one requested device and reports its full name, fixed translations, cancellation and timing. [Fedora hardware commands](../flatpak/README.md#measure-translation-on-fedora)
 
 ## Open work
 
@@ -56,9 +65,9 @@ Updated 2026-12-04. The desktop translation integration is complete and the x86-
 | Native desktop UI, Phase 2 | Verify the built Wayland/Vulkan interface, adapter selection, accessibility, shortcuts and clipboard on real hardware. Exercise translation actions through the running window. |
 | Dictionary UI | Verify keyboard navigation, selection and copy through the installed app on Wayland. |
 | Translation integration, Phase 4 | Confirm the native graphical flow and behavior on supported hardware. |
-| Language and script QA, Phase 5 | Run all 38 language entries, direct non-English pairs, IME and bidi tests. Investigate epaint's missing bidi layout. |
+| Language and script QA, Phase 5 | Investigate the model and prompt limitations found in the CPU checks. Verify IME and bidi rendering on a Wayland desktop. |
 | Production Flatpak, Phase 6 | Launch the installed desktop bundle and run a translation and a lookup offline on a supported host. |
-| Hardening and release, Phase 7 | Verify malformed inputs, state isolation, shutdown, startup, idle and active memory/CPU/GPU, and complete security and licensing review before the GitHub release. |
+| Hardening, Phase 7 | Verify desktop shutdown, startup, idle and active resource use, and complete the remaining security and licensing review. |
 
 ## Files and dependencies
 

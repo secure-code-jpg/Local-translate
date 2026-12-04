@@ -54,9 +54,9 @@ The `compare` mode requests `GPU.0` first and prints the actual plugin and devic
 
 ## Probe inside the installed Flatpak
 
-Freedesktop Platform 25.08 contains an OpenCL loader configured to discover ICDs from its GL extension directory. A host ICD may be absent from the sandbox. The candidate packaging stages the Intel userspace libraries and supplies a sandbox-local ICD file through `OCL_ICD_VENDORS`. The open-source Mesa GL default extension remains the candidate route for Vulkan graphics. The probe itself exercises OpenVINO OpenCL inference. [Freedesktop OpenCL loader definition](https://gitlab.com/freedesktop-sdk/freedesktop-sdk/-/blob/freedesktop-sdk-25.08.20/elements/components/opencl.bst) · [Flatpak extensions](https://docs.flatpak.org/en/latest/extension.html)
+Freedesktop Platform 26.08 supplies the OpenCL ICD loader. A host ICD may be absent from the sandbox. The candidate packaging stages the Intel userspace libraries and supplies a sandbox-local ICD file through `OCL_ICD_VENDORS`. The open-source Mesa GL default extension remains the candidate route for Vulkan graphics. The probe itself exercises OpenVINO OpenCL inference. [Freedesktop OpenCL loader definition](https://gitlab.com/freedesktop-sdk/freedesktop-sdk/-/blob/freedesktop-sdk-26.08.0/elements/components/opencl.bst) · [Flatpak extensions](https://docs.flatpak.org/en/latest/extension.html)
 
-These Intel binaries are candidates for the Intel platforms covered by the pinned Compute Runtime release. Check the release's platform table before using them on a host. The packages are extracted as ordinary files without installing them on the host. [Intel Compute Runtime 26.27.39122.11](https://github.com/intel/compute-runtime/releases/tag/26.27.39122.11) · [Intel Graphics Compiler v2.38.2](https://github.com/intel/intel-graphics-compiler/releases/tag/v2.38.2)
+These Intel binaries are candidates for the Intel platforms covered by the pinned Compute Runtime release. Check the release's platform table before using them on a host. The packages are extracted as ordinary files without installing them on the host. [Intel Compute Runtime 26.44.40734.8](https://github.com/intel/compute-runtime/releases/tag/26.44.40734.8) · [Intel Graphics Compiler v2.43.9](https://github.com/intel/intel-graphics-compiler/releases/tag/v2.43.9)
 
 ```sh
 mkdir -p "$FEASIBILITY_WORK/intel-packages" "$FEASIBILITY_WORK/intel-driver"
@@ -78,6 +78,6 @@ flatpak install --user --bundle "$FEASIBILITY_WORK/Local-Translate-Feasibility-x
 flatpak/verify-installed.sh
 ```
 
-Acquire Freedesktop Platform and SDK 25.08 from Flathub before running `flatpak-builder --disable-download`. With an existing bundle, install Platform 25.08, then run only the bundle install and verification commands.
+Acquire Freedesktop Platform and SDK 26.08 from Flathub before running `flatpak-builder --disable-download`. With an existing bundle, install Platform 26.08, then run only the bundle install and verification commands.
 
 The verifier checks both the installed declaration and the effective permissions reported by the running sandbox. It then runs the same GPU and CPU fixtures, including cancellation and repeated-request checks. Keep the full output, record the driver version and review the translations against the fixed fixtures. If the driver fails, inspect the vendor library's dynamic dependencies and verify it can see the allowed render node. Keep the two finish permissions when investigating failures.

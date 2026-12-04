@@ -1,7 +1,7 @@
 {
   "app-id": "org.localtranslate.Feasibility",
   "runtime": "org.freedesktop.Platform",
-  "runtime-version": "25.08",
+  "runtime-version": "26.08",
   "sdk": "org.freedesktop.Sdk",
   "command": "local-translator-feasibility",
   "finish-args": ["--socket=wayland", "--device=dri"],

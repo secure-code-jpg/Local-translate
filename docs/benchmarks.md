@@ -41,3 +41,14 @@ During a separate generation run from the staged payload, Linux reported 1,112,1
 The isolated Flatpak test installation used Freedesktop Platform 25.08, Flatpak 1.16.6 and the standard Bubblewrap and D-Bus proxy. The verifier matched the effective permission context to Wayland and DRI before starting the probe.
 
 The CPU pipeline initialized in 2,901 ms. English → German took 17,998 ms on the first request. German → English took 2,990 ms. The repeated English → German request took 4,138 ms and matched its initial output. The cancellation fixture stopped after 5 of 70 tokens. The OpenVINO GPU leg remained unavailable, so the comparison exited with status 1 after the successful CPU leg.
+
+## Desktop CPU attention comparison
+
+On the same Intel Xeon Platinum 8573C workspace, separate processes translated fixed samples using the same Hy-MT2 INT4 model and OpenVINO 2026.5. Both configurations used one inference thread, one stream and greedy decoding. These timings are one exploratory run per configuration. GPU timing requires a separate hardware run.
+
+| CPU attention | Pipeline initialization | First token, cold process | Warm short first token | Warm short completion |
+| --- | ---: | ---: | ---: | ---: |
+| v0.1.0 OpenVINO default | 3,217 ms | 22,723 ms | 426 ms | 1,227 ms |
+| Stateful SDPA | 2,170 ms | 10,963 ms | 383 ms | 1,220 ms |
+
+The outputs matched across the train fixture, reverse translation, embedded instruction, repeat and short phrase. The SDPA path reduces the cold-start delay on this host. Warm completion still depends on how many tokens the model generates. The desktop benchmark reports the same phases for the installed CPU and Intel GPU implementations. [Run the desktop benchmark](../flatpak/README.md#measure-translation-on-fedora)

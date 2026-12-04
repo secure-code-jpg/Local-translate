@@ -6,7 +6,9 @@ rust-version = "1.96"
 publish = false
 
 [dependencies]
+openvino = { version = "=0.11.2", default-features = false, features = ["runtime-linking"] }
 openvino-genai = { version = "=0.11.2", default-features = false, features = ["runtime-linking"] }
+openvino-sys = { version = "=0.11.2", default-features = false, features = ["runtime-linking"] }
 eframe = { version = "=0.38.0", default-features = false, features = ["wayland", "wgpu_no_default_features", "default_fonts", "clipboard", "accesskit", "system_fonts"] }
 wgpu = { version = "=30.0.2", default-features = false, features = ["std", "vulkan", "wgsl"] }
 
