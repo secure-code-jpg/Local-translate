@@ -70,3 +70,9 @@ The Intel Xeon Platinum 8573C workspace ran four fresh processes in the order on
 | Total CPU time per process | 24.55 s | 27.57 s |
 
 Both settings returned identical outputs for these Dutch fixtures. The app selects two inference threads when the process has at least two available CPUs. The Intel GPU path keeps its existing settings.
+
+## Repeating a completed translation
+
+The v0.1.1 worker test used the same Intel Xeon Platinum 8573C, OpenVINO 2026.5 and two CPU inference threads. From a loaded model, a fresh Dutch → English request for “Tot morgen.” completed in **501 ms**. Five repeats had a median of **5.1 ms** with identical output. With hardened_malloc loaded, the same test measured **495 ms** and **5.1 ms**. The test polls for completion every 5 ms, so the repeat times include that polling delay.
+
+The repeat path reuses the most recent successful result when the text and both languages match. New requests still run the model. The same test changed the target to German and verified that it got a new translation.

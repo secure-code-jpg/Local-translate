@@ -1,7 +1,7 @@
 use std::io;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{self, SyncSender};
+use std::sync::mpsc::{self, SyncSender, TrySendError};
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
@@ -22,7 +22,6 @@ const MAX_OUTPUT: usize = 128 * 1024;
 const STREAM_REFRESH_INTERVAL: Duration = Duration::from_millis(32);
 const MARKERS: &[&str] = &["<｜", "<think", "</think", "<|", "[INST]", "[/INST]"];
 
-#[derive(Clone)]
 pub enum State {
     Loading,
     Running { device: Device, partial: String },
@@ -55,7 +54,8 @@ impl Device {
 
 pub struct Job {
     canceled: AtomicBool,
-    state: Mutex<State>,
+    update: Mutex<Option<State>>,
+    repaint: egui::Context,
 }
 
 impl Job {
@@ -63,32 +63,50 @@ impl Job {
         self.canceled.store(true, Ordering::Relaxed);
     }
 
-    pub fn is_canceled(&self) -> bool {
+    fn is_canceled(&self) -> bool {
         self.canceled.load(Ordering::Relaxed)
     }
 
-    pub fn snapshot(&self) -> State {
-        self.state
+    pub fn take_update(&self) -> Option<State> {
+        self.update
             .lock()
             .unwrap_or_else(|error| error.into_inner())
-            .clone()
+            .take()
     }
 
-    fn set(&self, state: State, repaint: &egui::Context) {
-        *self.state.lock().unwrap_or_else(|error| error.into_inner()) = state;
-        repaint.request_repaint();
+    fn publish(&self, state: State) {
+        *self
+            .update
+            .lock()
+            .unwrap_or_else(|error| error.into_inner()) = Some(state);
+        self.repaint.request_repaint();
+    }
+
+    fn finish(&self, state: State) {
+        self.publish(if self.is_canceled() {
+            State::Canceled
+        } else {
+            state
+        });
     }
 }
 
-struct Request {
+#[derive(PartialEq, Eq)]
+struct Input {
     text: String,
     source: Language,
     target: Language,
+}
+
+struct Request {
+    input: Input,
     job: Arc<Job>,
 }
 
 pub struct Worker {
-    sender: Option<SyncSender<Request>>,
+    sender: Option<SyncSender<()>>,
+    pending: Arc<Mutex<Option<Request>>>,
+    repaint: egui::Context,
     thread: Option<JoinHandle<()>>,
 }
 
@@ -97,42 +115,67 @@ impl Worker {
         Self::with_loader(repaint, load)
     }
 
-    fn with_loader(
+    pub(crate) fn with_loader(
         repaint: egui::Context,
         load: impl Fn() -> Result<(LlmPipeline, Device), &'static str> + Send + 'static,
     ) -> io::Result<Self> {
-        let (sender, receiver) = mpsc::sync_channel::<Request>(1);
+        let pending = Arc::new(Mutex::new(None::<Request>));
+        let inbox = Arc::clone(&pending);
+        let (sender, receiver) = mpsc::sync_channel(1);
         let thread = thread::Builder::new()
             .name("hy-mt2".into())
             .spawn(move || {
                 let mut pipeline = None;
-                while let Ok(request) = receiver.recv() {
-                    let job = &request.job;
+                let mut last_result: Option<(Input, Device, String)> = None;
+                while receiver.recv().is_ok() {
+                    let request = inbox
+                        .lock()
+                        .unwrap_or_else(|error| error.into_inner())
+                        .take();
+                    let Some(Request { input, job }) = request else {
+                        continue;
+                    };
                     if job.is_canceled() {
-                        job.set(State::Canceled, &repaint);
+                        job.publish(State::Canceled);
+                        continue;
+                    }
+                    if let Some((previous, device, text)) = &last_result
+                        && *previous == input
+                    {
+                        job.finish(State::Done {
+                            device: *device,
+                            text: text.clone(),
+                        });
                         continue;
                     }
                     if pipeline.is_none() {
+                        job.publish(State::Loading);
                         match load().and_then(|(model, device)| {
                             let config = generation_config(&model)?;
                             Ok((model, device, config))
                         }) {
                             Ok(loaded) => pipeline = Some(loaded),
                             Err(message) => {
-                                job.set(State::Failed(message), &repaint);
+                                job.finish(State::Failed(message));
                                 continue;
                             }
                         }
                     }
                     if let Some((pipeline, device, config)) = &mut pipeline {
-                        let result =
-                            translate_request(pipeline, config, *device, &request, &repaint);
-                        job.set(result, &repaint);
+                        let result = translate_request(pipeline, config, *device, &input, &job);
+                        if let State::Done { text, .. } = &result
+                            && !job.is_canceled()
+                        {
+                            last_result = Some((input, *device, text.clone()));
+                        }
+                        job.finish(result);
                     }
                 }
             })?;
         Ok(Self {
             sender: Some(sender),
+            pending,
+            repaint,
             thread: Some(thread),
         })
     }
@@ -143,7 +186,8 @@ impl Worker {
         source: Language,
         target: Language,
     ) -> Result<Arc<Job>, &'static str> {
-        if text.trim().is_empty() || source == target {
+        let trimmed = text.trim();
+        if trimmed.is_empty() || source == target {
             return Err("Enter text and choose two different languages.");
         }
         if text.len() > MAX_INPUT {
@@ -156,18 +200,41 @@ impl Worker {
         }
         let job = Arc::new(Job {
             canceled: AtomicBool::new(false),
-            state: Mutex::new(State::Loading),
+            update: Mutex::new(None),
+            repaint: self.repaint.clone(),
         });
-        self.sender
+        let mut pending = self
+            .pending
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        if pending
+            .as_ref()
+            .is_some_and(|request| !request.job.is_canceled())
+        {
+            return Err("The translation worker already has a queued request.");
+        }
+        // A pending wakeup can also deliver the replacement for a canceled request.
+        match self
+            .sender
             .as_ref()
             .ok_or("The translation worker stopped.")?
-            .try_send(Request {
-                text: text.to_owned(),
+            .try_send(())
+        {
+            Ok(()) | Err(TrySendError::Full(())) => {}
+            Err(TrySendError::Disconnected(())) => return Err("The translation worker stopped."),
+        }
+        let replaced = pending.replace(Request {
+            input: Input {
+                text: trimmed.to_owned(),
                 source,
                 target,
-                job: Arc::clone(&job),
-            })
-            .map_err(|_| "The translation worker is unavailable.")?;
+            },
+            job: Arc::clone(&job),
+        });
+        drop(pending);
+        if let Some(replaced) = replaced {
+            replaced.job.publish(State::Canceled);
+        }
         Ok(job)
     }
 }
@@ -334,22 +401,14 @@ fn translate_request(
     pipeline: &mut LlmPipeline,
     config: &GenerationConfig,
     device: Device,
-    request: &Request,
-    repaint: &egui::Context,
+    input: &Input,
+    job: &Arc<Job>,
 ) -> State {
     let mut output = String::new();
-    for (segment, separator) in source_segments(request.text.trim()) {
-        let prompt = prompt(segment, request.source, request.target);
+    for (segment, separator) in source_segments(&input.text) {
+        let prompt = prompt(segment, input.source, input.target);
         let previous_len = output.len();
-        match generate(
-            pipeline,
-            config,
-            device,
-            &prompt,
-            &output,
-            &request.job,
-            repaint,
-        ) {
+        match generate(pipeline, config, device, &prompt, &output, job) {
             State::Done { text, .. } => output.push_str(&text),
             other => return other,
         }
@@ -378,20 +437,15 @@ fn generate(
     prompt: &str,
     prefix: &str,
     job: &Arc<Job>,
-    repaint: &egui::Context,
 ) -> State {
     if job.is_canceled() {
         return State::Canceled;
     }
-    job.set(
-        State::Running {
-            device,
-            partial: prefix.to_owned(),
-        },
-        repaint,
-    );
+    job.publish(State::Running {
+        device,
+        partial: prefix.to_owned(),
+    });
     let stream_job = Arc::clone(job);
-    let stream_repaint = repaint.clone();
     let mut buffer = String::new();
     let mut visible_end = 0;
     let mut last_refresh: Option<Instant> = None;
@@ -415,7 +469,9 @@ fn generate(
             return StreamingStatus::Cancel;
         }
         malformed_stream |= chunk.contains('\u{FFFD}');
-        if malformed_stream {
+        if malformed_stream
+            || last_refresh.is_some_and(|refresh| refresh.elapsed() < STREAM_REFRESH_INTERVAL)
+        {
             return StreamingStatus::Running;
         }
         // A control marker can straddle callback chunks. Hold back any possible prefix.
@@ -431,15 +487,13 @@ fn generate(
             })
             .min()
             .unwrap_or(buffer.len());
-        if end != visible_end
-            && last_refresh.is_none_or(|refresh| refresh.elapsed() >= STREAM_REFRESH_INTERVAL)
-        {
+        if end != visible_end {
             visible_end = end;
             last_refresh = Some(Instant::now());
             let mut partial = String::with_capacity(prefix.len() + end);
             partial.push_str(&prefix);
             partial.push_str(&buffer[..end]);
-            stream_job.set(State::Running { device, partial }, &stream_repaint);
+            stream_job.publish(State::Running { device, partial });
         }
         StreamingStatus::Running
     });
@@ -481,6 +535,7 @@ fn generate(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::cell::Cell;
 
     use crate::languages::{DUTCH, ENGLISH, GERMAN, LANGUAGES};
 
@@ -528,6 +583,43 @@ mod tests {
             }
         }
         assert!(!contains_new_marker("日本語🙂abc", "日本語🙂a".len()));
+    }
+
+    #[test]
+    fn stopping_load_and_queued_request_allows_a_replacement() -> io::Result<()> {
+        let (load_started, loading) = mpsc::channel();
+        let (resume, resume_loading) = mpsc::channel();
+        let first = Cell::new(true);
+        let worker = Worker::with_loader(egui::Context::default(), move || {
+            if first.replace(false) {
+                let _ = load_started.send(());
+                let _ = resume_loading.recv_timeout(Duration::from_secs(5));
+            }
+            Err("Test loader finished.")
+        })?;
+        let active = worker
+            .start("Een", DUTCH, ENGLISH)
+            .map_err(io::Error::other)?;
+        loading
+            .recv_timeout(Duration::from_secs(5))
+            .map_err(io::Error::other)?;
+        active.cancel();
+        let queued = worker
+            .start("Twee", DUTCH, ENGLISH)
+            .map_err(io::Error::other)?;
+        assert!(worker.start("Drie", DUTCH, ENGLISH).is_err());
+        queued.cancel();
+        let replacement = worker
+            .start("Vier", DUTCH, ENGLISH)
+            .map_err(io::Error::other)?;
+        resume.send(()).map_err(io::Error::other)?;
+        assert!(matches!(wait(&active, false)?, State::Canceled));
+        assert!(matches!(wait(&queued, false)?, State::Canceled));
+        assert!(matches!(
+            wait(&replacement, false)?,
+            State::Failed("Test loader finished.")
+        ));
+        Ok(())
     }
 
     #[test]
@@ -589,18 +681,36 @@ mod tests {
             "{first}"
         );
         assert!(last.contains("tomorrow"), "{last}");
+
+        let started = Instant::now();
+        let short = translate("Tot morgen.", DUTCH, ENGLISH)?;
+        let fresh = started.elapsed();
+        let mut repeats = Vec::new();
+        for _ in 0..5 {
+            let started = Instant::now();
+            assert_eq!(translate("  Tot morgen.\n", DUTCH, ENGLISH)?, short);
+            repeats.push(started.elapsed());
+        }
+        repeats.sort_unstable();
+        eprintln!(
+            "warm_new_ms={:.1} cached_median_ms={:.1}",
+            fresh.as_secs_f64() * 1000.0,
+            repeats[repeats.len() / 2].as_secs_f64() * 1000.0,
+        );
+        let german = translate("Tot morgen.", DUTCH, GERMAN)?;
+        assert!(german.to_ascii_lowercase().contains("morgen"), "{german}");
         Ok(())
     }
 
     fn wait(job: &Job, cancel_on_output: bool) -> io::Result<State> {
         let deadline = Instant::now() + Duration::from_secs(90);
         while Instant::now() < deadline {
-            match job.snapshot() {
-                State::Running { partial, .. } if cancel_on_output && !partial.is_empty() => {
+            match job.take_update() {
+                Some(State::Running { partial, .. }) if cancel_on_output && !partial.is_empty() => {
                     job.cancel()
                 }
-                State::Loading | State::Running { .. } => {}
-                terminal => return Ok(terminal),
+                Some(State::Loading | State::Running { .. }) | None => {}
+                Some(terminal) => return Ok(terminal),
             }
             thread::sleep(Duration::from_millis(5));
         }

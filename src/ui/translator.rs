@@ -36,6 +36,11 @@ impl Default for Translator {
 impl Translator {
     pub fn show(&mut self, ui: &mut egui::Ui) {
         self.poll();
+        if self.active.is_some()
+            && ui.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
+        {
+            self.stop();
+        }
         let busy = self.active.is_some();
         let shortcut = !busy
             && ui.input_mut(|input| {
@@ -87,13 +92,10 @@ impl Translator {
 
         let translate = ui
             .horizontal(|ui| {
-                let clicked = if let Some(job) = &self.active {
-                    if ui
-                        .add_enabled(!job.is_canceled(), egui::Button::new("Cancel"))
-                        .clicked()
-                    {
-                        job.cancel();
-                        self.status = "Canceling…".into();
+                let clicked = if busy {
+                    if ui.button("Stop").on_hover_text("Esc").clicked() {
+                        self.stop();
+                        ui.ctx().request_repaint();
                     }
                     false
                 } else {
@@ -116,6 +118,7 @@ impl Translator {
             })
             .inner;
 
+        let busy = self.active.is_some();
         let panel_height = (ui.available_height() - 65.0).max(100.0);
         ui.columns(2, |columns| {
             let source = &mut columns[0];
@@ -186,7 +189,8 @@ impl Translator {
                 Ok(job) => {
                     self.active = Some(job);
                     self.translation.clear();
-                    self.status = "Loading the translation model…".into();
+                    self.status = "Waiting to translate…".into();
+                    context.request_repaint();
                 }
                 Err(message) => self.status = message.into(),
             }
@@ -194,18 +198,16 @@ impl Translator {
     }
 
     fn poll(&mut self) {
-        let Some(job) = self.active.as_ref() else {
+        let Some(update) = self.active.as_ref().and_then(|job| job.take_update()) else {
             return;
         };
-        match job.snapshot() {
-            State::Loading => {}
+        match update {
+            State::Loading => self.status = "Loading the translation model…".into(),
             State::Running { device, partial } => {
-                if !job.is_canceled() {
-                    self.status = format!("Translating · {}", device.label());
-                    self.translation = partial;
-                }
+                self.status = format!("Translating · {}", device.label());
+                self.translation = partial;
             }
-            State::Done { device, text } if !job.is_canceled() => {
+            State::Done { device, text } => {
                 self.translation = text;
                 self.status = format!("Ready · {}", device.label());
                 self.active = None;
@@ -215,11 +217,17 @@ impl Translator {
                 self.status = message.into();
                 self.active = None;
             }
-            State::Canceled | State::Done { .. } => {
-                self.translation.clear();
-                self.status = "Translation canceled.".into();
+            State::Canceled => {
+                self.status = "Translation stopped.".into();
                 self.active = None;
             }
+        }
+    }
+
+    fn stop(&mut self) {
+        if let Some(job) = self.active.take() {
+            job.cancel();
+            self.status = "Translation stopped.".into();
         }
     }
 
@@ -311,6 +319,7 @@ impl LanguagePicker {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::{io, sync::mpsc, time::Duration};
 
     #[test]
     fn translator_fits_the_minimum_window() {
@@ -328,17 +337,72 @@ mod tests {
                 assert!(ui.min_rect().max.x <= bounds.max.x);
             },
         );
-        let button_is_visible = frame.shapes.iter().any(|clipped| {
+        assert!(button_in_bounds(&frame.shapes, "Translate", bounds));
+        frame.drop_without_applying_deltas();
+    }
+
+    #[test]
+    fn escape_stops_and_keeps_partial_text() -> io::Result<()> {
+        let context = egui::Context::default();
+        let bounds = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(540.0, 360.0));
+        let (resume, loading) = mpsc::channel::<()>();
+        let mut translator = Translator::default();
+        translator.worker = Some(Worker::with_loader(context.clone(), move || {
+            let _ = loading.recv_timeout(Duration::from_secs(5));
+            Err("Test loader finished.")
+        })?);
+        translator.source.push_str("Een lange zin.");
+        translator.start(&context);
+        translator.translation.push_str("A long");
+
+        let frame = context.run_ui(
+            egui::RawInput {
+                screen_rect: Some(bounds),
+                ..Default::default()
+            },
+            |ui| translator.show(ui),
+        );
+        assert!(button_in_bounds(&frame.shapes, "Stop", bounds));
+        frame.drop_without_applying_deltas();
+
+        let frame = context.run_ui(
+            egui::RawInput {
+                screen_rect: Some(bounds),
+                events: vec![egui::Event::Key {
+                    key: egui::Key::Escape,
+                    physical_key: None,
+                    pressed: true,
+                    repeat: false,
+                    modifiers: egui::Modifiers::NONE,
+                }],
+                ..Default::default()
+            },
+            |ui| translator.show(ui),
+        );
+        assert!(button_in_bounds(&frame.shapes, "Translate", bounds));
+        frame.drop_without_applying_deltas();
+        assert!(translator.active.is_none());
+        assert_eq!(translator.source, "Een lange zin.");
+        assert_eq!(translator.translation, "A long");
+        assert_eq!(translator.status, "Translation stopped.");
+        drop(resume);
+        Ok(())
+    }
+
+    fn button_in_bounds(
+        shapes: &[egui::epaint::ClippedShape],
+        label: &str,
+        bounds: egui::Rect,
+    ) -> bool {
+        shapes.iter().any(|clipped| {
             let egui::Shape::Text(text) = &clipped.shape else {
                 return false;
             };
             let rect = text.galley.rect.translate(text.pos.to_vec2());
-            text.galley.text() == "Translate"
+            text.galley.text() == label
                 && bounds.contains_rect(rect)
                 && clipped.clip_rect.contains_rect(rect)
-        });
-        frame.drop_without_applying_deltas();
-        assert!(button_is_visible, "the Translate button must be visible");
+        })
     }
 
     #[test]

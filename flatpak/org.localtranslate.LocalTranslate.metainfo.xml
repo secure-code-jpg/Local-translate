@@ -11,4 +11,11 @@
   <launchable type="desktop-id">org.localtranslate.LocalTranslate.desktop</launchable>
   <url type="homepage">https://github.com/secure-code-jpg/Local-translate</url>
   <content_rating type="oars-1.1"/>
+  <releases>
+    <release version="0.1.1" date="2026-12-04">
+      <description>
+        <p>Stop translations and keep partial results. Repeating the last completed translation reuses its result from memory.</p>
+      </description>
+    </release>
+  </releases>
 </component>
