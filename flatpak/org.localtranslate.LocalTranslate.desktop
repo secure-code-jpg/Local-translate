@@ -1,6 +1,6 @@
 [Desktop Entry]
 Type=Application
-Name=Local Translate
+Name=plain translate
 GenericName=Translator and Dictionary
 Comment=Translate text and look up English words offline
 Exec=local-translate

@@ -1,7 +1,7 @@
 #![forbid(unsafe_code)]
 
 #[cfg(not(target_os = "linux"))]
-compile_error!("Local Translate requires Linux and Wayland.");
+compile_error!("plain translate requires Linux and Wayland.");
 
 mod app;
 mod dictionary;
@@ -16,7 +16,7 @@ use eframe::egui;
 use eframe::egui_wgpu::{SurfaceConfig, WgpuSetup, WgpuSetupCreateNew};
 
 pub const APP_ID: &str = "org.localtranslate.LocalTranslate";
-const TITLE: &str = "Local Translate";
+const TITLE: &str = "plain translate";
 
 fn main() -> ExitCode {
     let mut args = std::env::args_os().skip(1);

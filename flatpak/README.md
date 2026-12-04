@@ -1,6 +1,6 @@
-# Desktop Flatpak
+# plain translate — Desktop Flatpak
 
- The desktop bundle uses Freedesktop Platform and SDK 26.08. It includes Hy-MT2 INT4, the native OpenVINO libraries and Intel OpenCL driver, and the published Open English WordNet 2025 files. Its permissions are Wayland and DRI.
+The desktop bundle uses Freedesktop Platform and SDK 26.08. It includes Hy-MT2 INT4, the native OpenVINO libraries and Intel OpenCL driver, and the published Open English WordNet 2025 files. Its permissions are Wayland and DRI.
 
 - `OCL_ICD_VENDORS=/app/etc/OpenCL/vendors` tells the OpenCL loader to use the bundled `intel.icd` registration for `/app/lib/libigdrcl.so`.
 - `OPENVINO_TELEMETRY_OPTOUT=1` sets the OpenVINO Telemetry opt-out. The installed Flatpak also omits network access.
@@ -21,18 +21,21 @@ cargo run --locked --offline
 
 ## Build a local bundle
 
-Acquire the runtime, SDK and Rust dependencies before building offline. Run these commands from the repository root after setting FEASIBILITY_WORK and preparing the Intel driver directory as documented for the probe.
+Acquire the runtime, SDK, Rust dependencies, AppStream CLI and desktop-file-utils before building offline. Run these commands from the repository root after setting FEASIBILITY_WORK and preparing the Intel driver directory as documented for the probe.
 
 ~~~sh
 cargo build --release --locked --offline
 feasibility/flatpak/stage.sh --desktop target/release/local-translate \
     "$FEASIBILITY_WORK/openvino_genai_ubuntu24_2026.5.0.0_x86_64.tar.gz" \
     "$FEASIBILITY_WORK/model" "$FEASIBILITY_WORK/intel-driver"
+appstreamcli validate --no-net --explain flatpak/org.localtranslate.LocalTranslate.metainfo.xml
+desktop-file-validate flatpak/org.localtranslate.LocalTranslate.desktop
 (cd flatpak && flatpak-builder --disable-download --repo=repo build org.localtranslate.LocalTranslate.json)
+flatpak build-update-repo flatpak/repo
 flatpak build-bundle --arch=x86_64 flatpak/repo \
-    "$FEASIBILITY_WORK/Local-Translate-x86_64.flatpak" \
+    "$FEASIBILITY_WORK/Plain-Translate-x86_64.flatpak" \
     org.localtranslate.LocalTranslate master
-flatpak install --user --bundle "$FEASIBILITY_WORK/Local-Translate-x86_64.flatpak"
+flatpak install --user --bundle "$FEASIBILITY_WORK/Plain-Translate-x86_64.flatpak"
 flatpak info --user --show-permissions org.localtranslate.LocalTranslate
 flatpak run --user --command=cat org.localtranslate.LocalTranslate /.flatpak-info
 flatpak run --user org.localtranslate.LocalTranslate
@@ -43,6 +46,19 @@ If the export fails with `flatpak-validate-icon: Permission denied` after Flatpa
 ~~~sh
 flatpak build-export --disable-sandbox flatpak/repo flatpak/build master
 ~~~
+
+## Refresh the app store listing
+
+The public name is plain translate. The existing application ID `org.localtranslate.LocalTranslate` is retained so installed copies can be updated rather than creating a second app.
+
+Publish the rebuilt Flatpak repository, including its generated AppStream branches, to the same remote used by the app store. For a local test remote or after publishing an update, refresh the matching installation's catalogue:
+
+~~~sh
+flatpak update --user --appstream REMOTE_NAME
+flatpak remote-info --user REMOTE_NAME org.localtranslate.LocalTranslate
+~~~
+
+Replace REMOTE_NAME with the configured remote name. Omit `--user` for a system installation. If importing a standalone bundle into a separate repository, run `flatpak build-update-repo` on that repository after importing it, then refresh the remote catalogue. Existing bundles do not acquire the new name until rebuilt and replaced.
 
 ## Check the installed desktop app
 
@@ -61,7 +77,7 @@ Install the Platform 26.08 runtime and the refreshed desktop bundle. On KDE, run
 ~~~sh
 flatpak remote-add --user --if-not-exists flathub https://flathub.org/repo/flathub.flatpakrepo
 flatpak install --user flathub org.freedesktop.Platform/x86_64/26.08
-flatpak install --user --reinstall --bundle ./Local-Translate-x86_64.flatpak
+flatpak install --user --reinstall --bundle ./Plain-Translate-x86_64.flatpak
 flatpak run --user org.localtranslate.LocalTranslate --benchmark gpu
 flatpak run --user org.localtranslate.LocalTranslate --benchmark gpu
 flatpak run --user --env=LOCAL_TRANSLATE_CPU_THREADS=2 org.localtranslate.LocalTranslate --benchmark cpu
