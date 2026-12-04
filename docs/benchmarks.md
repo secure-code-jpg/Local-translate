@@ -56,3 +56,17 @@ The outputs matched across the train fixture, reverse translation, embedded inst
 The refreshed app's Intel CPU benchmark was also run inside Freedesktop Platform 26.08 while the bundle was compressing. Model initialization took 3,033 ms. The first train translation took 18,516 ms to its first token and 22,903 ms to complete. The warm short phrase took 581 ms to its first token and 2,563 ms to complete. The canceled train translation stopped after 3 of 29 tokens and the next full translation matched the original.
 
 A fresh installation from the portable bundle was benchmarked under Flatpak 1.18.6 after compression finished. Model initialization took 2,316 ms. The first train translation took 13,056 ms to its first token and 16,127 ms to complete after initialization. The warm short phrase took 395 ms to its first token and 1,235 ms to complete. The repeated train fixture completed in 3,541 ms, and cancellation again stopped after 3 of 29 tokens.
+
+## Dutch-to-English CPU thread comparison
+
+The Intel Xeon Platinum 8573C workspace ran four fresh processes in the order one, two, two, one inference threads. Each process used the same INT4 weights, SDPA attention, one stream, and the same Dutch fixtures. The cold row measures generation after model initialization. Warm short rows combine four samples per thread setting. Peak RSS is the median of two process high-water marks.
+
+| Metric | One thread | Two threads |
+| --- | ---: | ---: |
+| Cold train fixture completion | 14,980 ms | 8,609 ms |
+| Warm short first token | 437 ms | 271 ms |
+| Warm short completion | 819 ms | 520 ms |
+| Peak RSS | 2,037,420 KiB | 2,037,546 KiB |
+| Total CPU time per process | 24.55 s | 27.57 s |
+
+Both settings returned identical outputs for these Dutch fixtures. The app selects two inference threads when the process has at least two available CPUs. The Intel GPU path keeps its existing settings.

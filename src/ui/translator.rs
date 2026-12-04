@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use eframe::egui;
 
-use crate::languages::{ENGLISH, GERMAN, LANGUAGES, Language};
+use crate::languages::{DUTCH, ENGLISH, LANGUAGES, Language};
 use crate::translation::{self, Job, State, Worker};
 
 pub struct Translator {
@@ -20,8 +20,8 @@ pub struct Translator {
 impl Default for Translator {
     fn default() -> Self {
         Self {
-            source_language: ENGLISH,
-            target_language: GERMAN,
+            source_language: DUTCH,
+            target_language: ENGLISH,
             source_picker: LanguagePicker::default(),
             target_picker: LanguagePicker::default(),
             source: String::new(),
@@ -106,7 +106,7 @@ impl Translator {
                     .clicked()
                 };
                 ui.label(if self.source.len() > translation::MAX_INPUT {
-                    "Source exceeds the 2,048-byte limit."
+                    "Source exceeds the 20,000-byte limit."
                 } else if self.status.is_empty() {
                     "Ready"
                 } else {
@@ -346,8 +346,8 @@ mod tests {
         let mut translator = Translator::default();
         translator.source.push_str("Text to retain");
         translator.swap();
-        assert_eq!(translator.source_language, GERMAN);
-        assert_eq!(translator.target_language, ENGLISH);
+        assert_eq!(translator.source_language, ENGLISH);
+        assert_eq!(translator.target_language, DUTCH);
         assert_eq!(translator.source, "Text to retain");
         assert!(translator.translation.is_empty());
     }

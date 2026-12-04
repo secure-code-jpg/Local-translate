@@ -2,6 +2,8 @@
 
 Local Translate is an offline Linux translation and English dictionary project. The desktop foundation provides a Wayland window, Translator and Dictionary tabs, and searchable language controls. The Dictionary tab reads Open English WordNet 2025 offline. The Translator tab runs the local Hy-MT2 model on demand.
 
+Translator opens with Dutch → English selected and accepts up to 20,000 UTF-8 bytes per request. Long passages are split at nearby paragraph, sentence, or word boundaries where possible and translated in order. The model stays loaded after the first request so subsequent translations can start without reloading it.
+
 The hardware probe runs the real Tencent Hy-MT2-1.8B model through OpenVINO. CPU inference passed in the installed feasibility Flatpak. Intel GPU inference remains pending on compatible hardware.
 
 From the repository root, prepare WordNet and start the app in a Wayland session with hardware Vulkan. Set up the model and OpenVINO first if you want to translate text.

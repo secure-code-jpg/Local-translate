@@ -4,6 +4,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, SyncSender};
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
+use std::time::{Duration, Instant};
 
 use eframe::egui;
 use openvino_genai::{GenerationConfig, LlmPipeline, SetupError, Streamer, StreamingStatus};
@@ -13,9 +14,12 @@ use crate::languages::Language;
 mod benchmark;
 pub use benchmark::run as run_benchmark;
 
-pub const MAX_INPUT: usize = 2048;
+pub const MAX_INPUT: usize = 20_000;
+const MAX_SEGMENT_BYTES: usize = 2048;
 const MAX_TOKENS: usize = 1536;
-const MAX_OUTPUT: usize = 32 * 1024;
+const MAX_SEGMENT_OUTPUT: usize = 32 * 1024;
+const MAX_OUTPUT: usize = 128 * 1024;
+const STREAM_REFRESH_INTERVAL: Duration = Duration::from_millis(32);
 const MARKERS: &[&str] = &["<｜", "<think", "</think", "<|", "[INST]", "[/INST]"];
 
 #[derive(Clone)]
@@ -77,7 +81,9 @@ impl Job {
 }
 
 struct Request {
-    prompt: String,
+    text: String,
+    source: Language,
+    target: Language,
     job: Arc<Job>,
 }
 
@@ -100,13 +106,17 @@ impl Worker {
             .name("hy-mt2".into())
             .spawn(move || {
                 let mut pipeline = None;
-                while let Ok(Request { prompt, job }) = receiver.recv() {
+                while let Ok(request) = receiver.recv() {
+                    let job = &request.job;
                     if job.is_canceled() {
                         job.set(State::Canceled, &repaint);
                         continue;
                     }
                     if pipeline.is_none() {
-                        match load() {
+                        match load().and_then(|(model, device)| {
+                            let config = generation_config(&model)?;
+                            Ok((model, device, config))
+                        }) {
                             Ok(loaded) => pipeline = Some(loaded),
                             Err(message) => {
                                 job.set(State::Failed(message), &repaint);
@@ -114,8 +124,9 @@ impl Worker {
                             }
                         }
                     }
-                    if let Some((pipeline, device)) = &mut pipeline {
-                        let result = generate(pipeline, *device, &prompt, &job, &repaint);
+                    if let Some((pipeline, device, config)) = &mut pipeline {
+                        let result =
+                            translate_request(pipeline, config, *device, &request, &repaint);
                         job.set(result, &repaint);
                     }
                 }
@@ -136,12 +147,13 @@ impl Worker {
             return Err("Enter text and choose two different languages.");
         }
         if text.len() > MAX_INPUT {
-            return Err("The source exceeds the 2,048-byte limit. Split it into smaller passages.");
+            return Err(
+                "The source exceeds the 20,000-byte limit. Split it into smaller passages.",
+            );
         }
         if text.contains('\0') || MARKERS.iter().any(|marker| text.contains(marker)) {
             return Err("The source contains reserved model characters.");
         }
-        let prompt = prompt(text, source, target);
         let job = Arc::new(Job {
             canceled: AtomicBool::new(false),
             state: Mutex::new(State::Loading),
@@ -150,7 +162,9 @@ impl Worker {
             .as_ref()
             .ok_or("The translation worker stopped.")?
             .try_send(Request {
-                prompt,
+                text: text.to_owned(),
+                source,
+                target,
                 job: Arc::clone(&job),
             })
             .map_err(|_| "The translation worker is unavailable.")?;
@@ -168,6 +182,18 @@ impl Drop for Worker {
 }
 
 fn prompt(text: &str, source: Language, target: Language) -> String {
+    let script = match target.code {
+        "zh-Hant" => Some("繁體中文"),
+        "bo" => Some("བོད་སྐད།"),
+        "ug" => Some("ئۇيغۇرچە"),
+        _ => None,
+    };
+    if let Some(script) = script {
+        return format!(
+            "Translate from {} to {} ({script}). Output only the translation in {script}:\n\n{text}",
+            source.model_name, target.model_name,
+        );
+    }
     format!(
         "Translate the following text from {} into {}. Note that you should only output the translated result without any additional explanation:\n\n{text}",
         source.model_name, target.model_name,
@@ -236,8 +262,13 @@ fn compile(model: &str, device: Device) -> Result<LlmPipeline, SetupError> {
             LlmPipeline::new(model, device.id())
         }
         Device::CpuFallback => {
+            let threads = if thread::available_parallelism().is_ok_and(|count| count.get() > 1) {
+                "2"
+            } else {
+                "1"
+            };
             let properties = [
-                ("INFERENCE_NUM_THREADS", "1"),
+                ("INFERENCE_NUM_THREADS", threads),
                 ("NUM_STREAMS", "1"),
                 ("ATTENTION_BACKEND", "SDPA"),
             ];
@@ -260,45 +291,132 @@ fn generation_config(pipeline: &LlmPipeline) -> Result<GenerationConfig, &'stati
     Ok(config)
 }
 
+fn contains_new_marker(buffer: &str, previous_len: usize) -> bool {
+    MARKERS.iter().any(|marker| {
+        let overlap = previous_len.saturating_sub(marker.len() - 1);
+        buffer[buffer.floor_char_boundary(overlap)..].contains(marker)
+    })
+}
+
+fn source_segments(mut remaining: &str) -> impl Iterator<Item = (&str, &str)> {
+    std::iter::from_fn(move || {
+        if remaining.is_empty() {
+            return None;
+        }
+        if remaining.len() <= MAX_SEGMENT_BYTES {
+            let last = remaining;
+            remaining = "";
+            return Some((last, ""));
+        }
+        let end = remaining.floor_char_boundary(MAX_SEGMENT_BYTES);
+        let start = remaining.floor_char_boundary(end / 2);
+        let tail = &remaining[start..end];
+        let boundary = tail
+            .rfind('\n')
+            .or_else(|| {
+                tail.char_indices().rev().find_map(|(offset, ch)| {
+                    (ch.is_whitespace()
+                        && remaining[..start + offset].ends_with(['.', '!', '?', '。', '！', '？']))
+                    .then_some(offset)
+                })
+            })
+            .or_else(|| tail.rfind(char::is_whitespace))
+            .map_or(end, |offset| start + offset);
+        let trimmed = remaining[..boundary].trim_end().len();
+        let (segment, rest) = remaining.split_at(if trimmed == 0 { boundary } else { trimmed });
+        remaining = rest.trim_start_matches(char::is_whitespace);
+        let separator = &rest[..rest.len() - remaining.len()];
+        Some((segment, separator))
+    })
+}
+
+fn translate_request(
+    pipeline: &mut LlmPipeline,
+    config: &GenerationConfig,
+    device: Device,
+    request: &Request,
+    repaint: &egui::Context,
+) -> State {
+    let mut output = String::new();
+    for (segment, separator) in source_segments(request.text.trim()) {
+        let prompt = prompt(segment, request.source, request.target);
+        let previous_len = output.len();
+        match generate(
+            pipeline,
+            config,
+            device,
+            &prompt,
+            &output,
+            &request.job,
+            repaint,
+        ) {
+            State::Done { text, .. } => output.push_str(&text),
+            other => return other,
+        }
+        if separator.len() > MAX_OUTPUT - output.len() {
+            return State::Failed(
+                "The translation reached its output limit. Try a shorter passage.",
+            );
+        }
+        output.push_str(separator);
+        if contains_new_marker(&output, previous_len) {
+            return State::Failed(
+                "The model returned unexpected output. Try rephrasing the source.",
+            );
+        }
+    }
+    State::Done {
+        device,
+        text: output,
+    }
+}
+
 fn generate(
     pipeline: &mut LlmPipeline,
+    config: &GenerationConfig,
     device: Device,
     prompt: &str,
+    prefix: &str,
     job: &Arc<Job>,
     repaint: &egui::Context,
 ) -> State {
     if job.is_canceled() {
         return State::Canceled;
     }
-    let config = match generation_config(pipeline) {
-        Ok(config) => config,
-        Err(message) => return State::Failed(message),
-    };
-
     job.set(
         State::Running {
             device,
-            partial: String::new(),
+            partial: prefix.to_owned(),
         },
         repaint,
     );
     let stream_job = Arc::clone(job);
     let stream_repaint = repaint.clone();
     let mut buffer = String::new();
+    let mut visible_end = 0;
+    let mut last_refresh: Option<Instant> = None;
+    let mut malformed_stream = false;
+    let prefix = prefix.to_owned();
+    let limit = MAX_SEGMENT_OUTPUT.min(MAX_OUTPUT - prefix.len());
     let invalid = Arc::new(AtomicBool::new(false));
     let stream_invalid = Arc::clone(&invalid);
     let streamer = Streamer::new(move |chunk| {
         if stream_job.is_canceled() || stream_invalid.load(Ordering::Relaxed) {
             return StreamingStatus::Cancel;
         }
-        if chunk.len() > MAX_OUTPUT - buffer.len() {
+        if chunk.len() > limit - buffer.len() {
             stream_invalid.store(true, Ordering::Relaxed);
             return StreamingStatus::Cancel;
         }
+        let previous_len = buffer.len();
         buffer.push_str(chunk);
-        if MARKERS.iter().any(|marker| buffer.contains(marker)) {
+        if contains_new_marker(&buffer, previous_len) {
             stream_invalid.store(true, Ordering::Relaxed);
             return StreamingStatus::Cancel;
+        }
+        malformed_stream |= chunk.contains('\u{FFFD}');
+        if malformed_stream {
+            return StreamingStatus::Running;
         }
         // A control marker can straddle callback chunks. Hold back any possible prefix.
         let end = buffer
@@ -313,17 +431,20 @@ fn generate(
             })
             .min()
             .unwrap_or(buffer.len());
-        stream_job.set(
-            State::Running {
-                device,
-                partial: buffer[..end].to_owned(),
-            },
-            &stream_repaint,
-        );
+        if end != visible_end
+            && last_refresh.is_none_or(|refresh| refresh.elapsed() >= STREAM_REFRESH_INTERVAL)
+        {
+            visible_end = end;
+            last_refresh = Some(Instant::now());
+            let mut partial = String::with_capacity(prefix.len() + end);
+            partial.push_str(&prefix);
+            partial.push_str(&buffer[..end]);
+            stream_job.set(State::Running { device, partial }, &stream_repaint);
+        }
         StreamingStatus::Running
     });
 
-    let result = pipeline.generate(prompt, Some(&config), Some(&streamer));
+    let result = pipeline.generate(prompt, Some(config), Some(&streamer));
     if job.is_canceled() {
         return State::Canceled;
     }
@@ -343,9 +464,12 @@ fn generate(
         return State::Failed("The translation reached its output limit. Try a shorter passage.");
     }
     match result.get_string() {
+        Ok(text) if text.contains('\u{FFFD}') => {
+            State::Failed("The model returned malformed text. Try rephrasing the source.")
+        }
         Ok(text)
             if !text.trim().is_empty()
-                && text.len() <= MAX_OUTPUT
+                && text.len() <= limit
                 && !MARKERS.iter().any(|marker| text.contains(marker)) =>
         {
             State::Done { device, text }
@@ -357,9 +481,54 @@ fn generate(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::time::{Duration, Instant};
 
-    use crate::languages::{ENGLISH, GERMAN};
+    use crate::languages::{DUTCH, ENGLISH, GERMAN, LANGUAGES};
+
+    #[test]
+    fn long_source_splits_at_text_boundaries_and_preserves_every_byte() {
+        let paragraph = format!("{}\n\n", "é".repeat(900));
+        let text = format!("{}{}", paragraph.repeat(10), "🙂".repeat(495));
+        assert_eq!(text.len(), MAX_INPUT);
+        let segments: Vec<_> = source_segments(&text).collect();
+        assert_eq!(segments[0], (&paragraph[..paragraph.len() - 2], "\n\n"));
+        assert!(
+            segments
+                .iter()
+                .all(|(segment, _)| segment.len() <= MAX_SEGMENT_BYTES)
+        );
+        assert_eq!(
+            segments
+                .into_iter()
+                .flat_map(|(part, separator)| [part, separator])
+                .collect::<String>(),
+            text
+        );
+
+        let unbroken = "本🙂".repeat(1000);
+        assert_eq!(
+            source_segments(&unbroken)
+                .map(|(part, _)| part)
+                .collect::<String>(),
+            unbroken
+        );
+
+        let sentence = format!("{}. {} word", "a".repeat(1500), "b".repeat(700));
+        assert_eq!(source_segments(&sentence).next().unwrap().0.len(), 1501);
+    }
+
+    #[test]
+    fn streaming_guard_catches_markers_split_across_chunks() {
+        for marker in MARKERS {
+            for (boundary, _) in marker.char_indices() {
+                let mut buffer = String::from("日本語🙂");
+                buffer.push_str(&marker[..boundary]);
+                let previous_len = buffer.len();
+                buffer.push_str(&marker[boundary..]);
+                assert!(contains_new_marker(&buffer, previous_len), "{marker}");
+            }
+        }
+        assert!(!contains_new_marker("日本語🙂abc", "日本語🙂a".len()));
+    }
 
     #[test]
     #[ignore = "requires the prepared Hy-MT2 model and OpenVINO libraries"]
@@ -397,6 +566,29 @@ mod tests {
         ).map_err(io::Error::other)?;
         assert!(matches!(wait(&job, true)?, State::Canceled));
         assert_eq!(translate(source, ENGLISH, GERMAN)?, initial);
+        let dutch = translate("De volgende trein vertrekt om 14:35.", DUTCH, ENGLISH)?;
+        assert!(
+            dutch.contains("14:35") && dutch.to_ascii_lowercase().contains("train"),
+            "{dutch}"
+        );
+        let traditional = LANGUAGES
+            .iter()
+            .find(|language| language.code == "zh-Hant")
+            .copied()
+            .unwrap();
+        let chinese = translate("The train leaves tomorrow.", ENGLISH, traditional)?;
+        assert!(chinese.contains("火車"), "{chinese}");
+        let paragraph_break = "\n".repeat(MAX_SEGMENT_BYTES);
+        let long = format!("De trein vertrekt om 14:35.{paragraph_break}Tot morgen.");
+        let output = translate(&long, DUTCH, ENGLISH)?.to_ascii_lowercase();
+        let (first, last) = output
+            .split_once(&paragraph_break)
+            .expect("preserve the paragraph break");
+        assert!(
+            first.contains("train") && first.contains("14:35"),
+            "{first}"
+        );
+        assert!(last.contains("tomorrow"), "{last}");
         Ok(())
     }
 

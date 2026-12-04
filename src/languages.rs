@@ -27,6 +27,7 @@ impl Language {
 }
 
 pub const ENGLISH: Language = Language::new("en", "English");
+pub const DUTCH: Language = Language::new("nl", "Dutch");
 pub const GERMAN: Language = Language::new("de", "German");
 
 // Language identifiers and prompt names come from the pinned Hy-MT2 model card.
@@ -46,7 +47,7 @@ pub const LANGUAGES: [Language; 38] = [
         model_name: "Traditional Chinese",
     },
     Language::new("cs", "Czech"),
-    Language::new("nl", "Dutch"),
+    DUTCH,
     ENGLISH,
     Language::new("tl", "Filipino"),
     Language::new("fr", "French"),

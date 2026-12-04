@@ -64,6 +64,13 @@ Updated 2026-12-04. The desktop translation integration is complete and the x86-
 - Moved the Translate and Cancel controls above the scrolling text panes. The small-window layout test checks that the Translate button is visible with text in the editor.
 - Reproduced Secureblue's exit-134 CPU crash using hardened_malloc. The native stack reached glibc's free through the bundled hwloc library during oneTBB topology initialization. Staging now omits oneTBB's optional topology plug-in and hwloc. The CPU benchmark passed with hardened_malloc still loaded and those libraries omitted. The physical Intel GPU path still requires a hardware run.
 
+## Translation follow-up
+
+- The desktop now defaults to Dutch → English and accepts 20,000 UTF-8 bytes per request. Longer passages are translated in order on one loaded pipeline, with smaller segments bounded to 2,048 input bytes each. The app prefers a line break or sentence boundary where possible.
+- The worker keeps the CPU or GPU model loaded after the first request. It reuses the decoding configuration, checks only new streamed text plus enough overlap to catch split markers, and limits refreshes during long output. These changes reduce application overhead. Model residency and hardware inference speed still depend on the device.
+- New script hints produced traditional characters on two Traditional Chinese fixtures. They also stopped the tested Tibetan and Uyghur samples from switching to a different script. Their meaning remains unreliable. Additional prompt variants still mistranslated numbers in several reverse-direction samples. Malformed output with a Unicode replacement character now produces a clear error.
+- CPU fallback now uses two inference threads when the process can use at least two CPUs, with one stream. Controlled Dutch → English probes lowered median cold and warm latency with similar peak resident memory. [CPU measurements](benchmarks.md#dutch-to-english-cpu-thread-comparison)
+
 ## Open work
 
 | Work | Evidence or decision needed |
