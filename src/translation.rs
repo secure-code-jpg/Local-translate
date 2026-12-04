@@ -24,6 +24,7 @@ const MAX_SEGMENT_OUTPUT: usize = 32 * 1024;
 const MAX_OUTPUT: usize = 128 * 1024;
 const STREAM_REFRESH_INTERVAL: Duration = Duration::from_millis(32);
 const MARKERS: &[&str] = &["<｜", "<think", "</think", "<|", "[INST]", "[/INST]"];
+const MARKER_STARTS: [char; 2] = ['<', '['];
 
 pub enum State {
     Loading,
@@ -106,8 +107,13 @@ struct Request {
     job: Arc<Job>,
 }
 
+enum Wake {
+    Prepare,
+    Translate,
+}
+
 pub struct Worker {
-    sender: Option<SyncSender<()>>,
+    sender: Option<SyncSender<Wake>>,
     pending: Arc<Mutex<Option<Request>>>,
     repaint: egui::Context,
     thread: Option<JoinHandle<()>>,
@@ -130,41 +136,48 @@ impl Worker {
             .spawn(move || {
                 let mut pipeline = None;
                 let mut last_result: Option<(Input, Device, String)> = None;
-                while receiver.recv().is_ok() {
+                while let Ok(wake) = receiver.recv() {
                     let request = inbox
                         .lock()
                         .unwrap_or_else(|error| error.into_inner())
                         .take();
-                    let Some(Request { input, job }) = request else {
-                        continue;
-                    };
-                    if job.is_canceled() {
-                        job.publish(State::Canceled);
-                        continue;
-                    }
-                    if let Some((previous, device, text)) = &last_result
-                        && *previous == input
-                    {
-                        job.finish(State::Done {
-                            device: *device,
-                            text: text.clone(),
-                        });
+                    if let Some(Request { input, job }) = &request {
+                        if job.is_canceled() {
+                            job.publish(State::Canceled);
+                            continue;
+                        }
+                        if let Some((previous, device, text)) = &last_result
+                            && previous == input
+                        {
+                            job.finish(State::Done {
+                                device: *device,
+                                text: text.clone(),
+                            });
+                            continue;
+                        }
+                    } else if matches!(wake, Wake::Translate) {
                         continue;
                     }
                     if pipeline.is_none() {
-                        job.publish(State::Loading);
+                        if let Some(request) = &request {
+                            request.job.publish(State::Loading);
+                        }
                         match load().and_then(|(model, device)| {
                             let config = generation_config(&model)?;
                             Ok((model, device, config))
                         }) {
                             Ok(loaded) => pipeline = Some(loaded),
                             Err(message) => {
-                                job.finish(State::Failed(message));
+                                if let Some(request) = &request {
+                                    request.job.finish(State::Failed(message));
+                                }
                                 continue;
                             }
                         }
                     }
-                    if let Some((pipeline, device, config)) = &mut pipeline {
+                    if let (Some((pipeline, device, config)), Some(Request { input, job })) =
+                        (&mut pipeline, request)
+                    {
                         let result = translate_request(pipeline, config, *device, &input, &job);
                         if let State::Done { text, .. } = &result
                             && !job.is_canceled()
@@ -181,6 +194,12 @@ impl Worker {
             repaint,
             thread: Some(thread),
         })
+    }
+
+    pub fn prepare(&self) {
+        if let Some(sender) = &self.sender {
+            let _ = sender.try_send(Wake::Prepare);
+        }
     }
 
     pub fn start(
@@ -221,10 +240,10 @@ impl Worker {
             .sender
             .as_ref()
             .ok_or("The translation worker stopped.")?
-            .try_send(())
+            .try_send(Wake::Translate)
         {
-            Ok(()) | Err(TrySendError::Full(())) => {}
-            Err(TrySendError::Disconnected(())) => return Err("The translation worker stopped."),
+            Ok(()) | Err(TrySendError::Full(_)) => {}
+            Err(TrySendError::Disconnected(_)) => return Err("The translation worker stopped."),
         }
         let replaced = pending.replace(Request {
             input: Input {
@@ -520,13 +539,14 @@ fn generate(
         // A control marker can straddle callback chunks. Hold back any possible prefix.
         let end = buffer
             .char_indices()
-            .map(|(index, _)| index)
             .rev()
             .take(8)
-            .filter(|&index| {
-                MARKERS
-                    .iter()
-                    .any(|marker| marker.starts_with(&buffer[index..]))
+            .filter_map(|(index, ch)| {
+                (MARKER_STARTS.contains(&ch)
+                    && MARKERS
+                        .iter()
+                        .any(|marker| marker.starts_with(&buffer[index..])))
+                .then_some(index)
             })
             .min()
             .unwrap_or(buffer.len());
@@ -639,6 +659,35 @@ mod tests {
     }
 
     #[test]
+    fn request_queued_during_preparation_retries_after_a_load_error() -> io::Result<()> {
+        let (preparing, started) = mpsc::channel();
+        let (resume, loading) = mpsc::channel();
+        let first = Cell::new(true);
+        let worker = Worker::with_loader(egui::Context::default(), move || {
+            if first.replace(false) {
+                let _ = preparing.send(());
+                let _ = loading.recv_timeout(Duration::from_secs(5));
+                Err("Test preparation failed.")
+            } else {
+                Err("Test request load failed.")
+            }
+        })?;
+        worker.prepare();
+        started
+            .recv_timeout(Duration::from_secs(5))
+            .map_err(io::Error::other)?;
+        let job = worker
+            .start("Tot morgen.", DUTCH, ENGLISH)
+            .map_err(io::Error::other)?;
+        resume.send(()).map_err(io::Error::other)?;
+        assert!(matches!(
+            wait(&job, false)?,
+            State::Failed("Test request load failed.")
+        ));
+        Ok(())
+    }
+
+    #[test]
     fn stopping_load_and_queued_request_allows_a_replacement() -> io::Result<()> {
         let (load_started, loading) = mpsc::channel();
         let (resume, resume_loading) = mpsc::channel();
@@ -678,7 +727,22 @@ mod tests {
     #[test]
     #[ignore = "requires the prepared Hy-MT2 model and OpenVINO libraries"]
     fn real_translation_and_cancellation() -> io::Result<()> {
-        let worker = Worker::launch(egui::Context::default())?;
+        let (loaded, ready) = mpsc::channel();
+        let worker = Worker::with_loader(egui::Context::default(), move || {
+            let start = Instant::now();
+            let result = load();
+            let _ = loaded.send((start.elapsed(), result.is_ok()));
+            result
+        })?;
+        worker.prepare();
+        let (load_time, success) = ready
+            .recv_timeout(Duration::from_secs(90))
+            .map_err(io::Error::other)?;
+        assert!(
+            success,
+            "the background model load must succeed before any request"
+        );
+        eprintln!("background_load_ms={}", load_time.as_millis());
         let source = "The next train leaves at 14:35. Please bring two tickets.";
         let translate = |text, from, to| {
             let job = worker.start(text, from, to).map_err(io::Error::other)?;
@@ -755,6 +819,10 @@ mod tests {
         );
         let german = translate("Tot morgen.", DUTCH, GERMAN)?;
         assert!(german.to_ascii_lowercase().contains("morgen"), "{german}");
+        assert!(
+            ready.try_recv().is_err(),
+            "translation must reuse the prepared model"
+        );
         Ok(())
     }
 

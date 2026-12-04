@@ -2,7 +2,7 @@
 
 Local Translate is an offline Linux translation and English dictionary project. The desktop foundation provides a Wayland window, Translator and Dictionary tabs, and searchable language controls. The Dictionary tab reads Open English WordNet 2025 offline. The Translator tab runs the local Hy-MT2 model on demand.
 
-Translator opens with Dutch → English selected and accepts up to 20,000 UTF-8 bytes per request. Long passages are split at nearby paragraph, sentence, or word boundaries where possible and translated in order. The model stays loaded after the first request so subsequent translations can start without reloading it.
+Translator opens with Dutch → English selected and accepts up to 20,000 UTF-8 bytes per request. The model starts loading in the background when you type or paste source text and stays loaded for later requests. Translation starts when you choose Translate. Long passages are split at nearby paragraph, sentence, or word boundaries where possible and translated in order.
 
 Select **Stop** or press **Esc** during a translation to keep the output shown so far and return to the editor. Identical sections in a long request are translated once. Repeating the last completed translation with the same text and language pair reuses its result from memory until the app closes or another translation completes.
 

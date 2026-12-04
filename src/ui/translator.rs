@@ -120,6 +120,7 @@ impl Translator {
 
         let busy = self.active.is_some();
         let panel_height = (ui.available_height() - 65.0).max(100.0);
+        let mut source_changed = false;
         ui.columns(2, |columns| {
             let source = &mut columns[0];
             let label = source.label("Source text");
@@ -131,6 +132,7 @@ impl Translator {
             }
             .labelled_by(label.id);
             if editor.changed() {
+                source_changed = true;
                 self.translation.clear();
                 self.status.clear();
             }
@@ -171,25 +173,35 @@ impl Translator {
         });
         if translate || shortcut {
             self.start(ui.ctx());
+        } else if source_changed
+            && self.worker.is_none()
+            && self.source.len() <= translation::MAX_INPUT
+            && !self.source.trim().is_empty()
+        {
+            self.ensure_worker(ui.ctx());
+            if let Some(worker) = &self.worker {
+                worker.prepare();
+            }
+        }
+    }
+
+    fn ensure_worker(&mut self, context: &egui::Context) {
+        if self.worker.is_none() {
+            match Worker::launch(context.clone()) {
+                Ok(worker) => self.worker = Some(worker),
+                Err(_) => self.status = "The translation worker could not start.".into(),
+            }
         }
     }
 
     fn start(&mut self, context: &egui::Context) {
-        if self.worker.is_none() {
-            match Worker::launch(context.clone()) {
-                Ok(worker) => self.worker = Some(worker),
-                Err(_) => {
-                    self.status = "The translation worker could not start.".into();
-                    return;
-                }
-            }
-        }
+        self.ensure_worker(context);
         if let Some(worker) = &self.worker {
             match worker.start(&self.source, self.source_language, self.target_language) {
                 Ok(job) => {
                     self.active = Some(job);
                     self.translation.clear();
-                    self.status = "Waiting to translate…".into();
+                    self.status = "Waiting for the translator…".into();
                     context.request_repaint();
                 }
                 Err(message) => self.status = message.into(),
