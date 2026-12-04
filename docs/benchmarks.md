@@ -79,6 +79,10 @@ The repeat path reuses the most recent successful result when the text and both 
 
 A follow-up expanded the in-memory cache to four recent results. The same warm CPU fixture took **551 ms** for the first Dutch → English translation. After switching the target to German and back, the cached English result took **5.1 ms**, including the polling interval. The test ran with hardened_malloc.
 
+## Editing a long passage
+
+The Intel Xeon CPU test translated a three-section Dutch passage, changed its middle section, and ran the edited request on the same loaded model with hardened_malloc. Rerunning all three sections took **2,260 ms**. Reusing the two unchanged sections took **491 ms** and returned identical text and paragraph breaks. Reuse applies when the source section and both languages match a recent completed request. A new passage still needs model inference.
+
 ## CPU thread scaling check
 
 The Intel Xeon workspace exposed three logical CPUs with a two-CPU quota. Fresh processes used the same INT4 model, SDPA and one stream. Two-thread runs bracketed one three-thread request and one four-thread request. The numbers are elapsed milliseconds. The thread count is a requested limit.

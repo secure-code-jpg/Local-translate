@@ -4,7 +4,7 @@ plain translate is an offline Linux translation and English dictionary project. 
 
 Translator opens with Dutch → English selected and accepts up to 20,000 UTF-8 bytes per request. The model starts loading in the background when you type or paste source text and stays loaded for later requests. Translation starts when you choose Translate. Long passages are split at nearby paragraph, sentence, or word boundaries where possible and translated in order.
 
-Select **Stop** or press **Esc** during a translation to keep the output shown so far and return to the editor. Identical sections in a long request are translated once. The app keeps the four most recently used translations in memory and reuses a result when the text and language pair match.
+Select **Stop** or press **Esc** during a translation to keep the output shown so far and return to the editor. The app keeps four recent translations in memory. When you edit a long passage, it can reuse translations for identical sections with the same language pair.
 
 The hardware probe runs the real Tencent Hy-MT2-1.8B model through OpenVINO. CPU inference passed in the installed feasibility Flatpak. Intel GPU inference remains pending on compatible hardware.
 

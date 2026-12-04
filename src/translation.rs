@@ -107,6 +107,30 @@ struct Input {
     target: Language,
 }
 
+struct TranslatedSegment {
+    source: Range<usize>,
+    output: Range<usize>,
+}
+
+struct CachedTranslation {
+    input: Input,
+    device: Device,
+    text: String,
+    segments: Vec<TranslatedSegment>,
+}
+
+impl CachedTranslation {
+    fn lookup_segment(&self, source: &str) -> Option<&str> {
+        self.segments.iter().find_map(|segment| {
+            if self.input.text.get(segment.source.clone()) == Some(source) {
+                self.text.get(segment.output.clone())
+            } else {
+                None
+            }
+        })
+    }
+}
+
 struct Request {
     input: Input,
     job: Arc<Job>,
@@ -140,7 +164,7 @@ impl Worker {
             .name("hy-mt2".into())
             .spawn(move || {
                 let mut pipeline = None;
-                let mut recent_results: VecDeque<(Input, Device, String)> = VecDeque::new();
+                let mut recent_results: VecDeque<CachedTranslation> = VecDeque::new();
                 while let Ok(wake) = receiver.recv() {
                     let request = inbox
                         .lock()
@@ -153,13 +177,12 @@ impl Worker {
                         }
                         if let Some(position) = recent_results
                             .iter()
-                            .position(|(previous, _, _)| previous == input)
+                            .position(|result| &result.input == input)
                             && let Some(result) = recent_results.remove(position)
                         {
-                            let (_, device, text) = &result;
                             job.finish(State::Done {
-                                device: *device,
-                                text: text.clone(),
+                                device: result.device,
+                                text: result.text.clone(),
                             });
                             recent_results.push_front(result);
                             continue;
@@ -187,16 +210,28 @@ impl Worker {
                     if let (Some((pipeline, device, config)), Some(Request { input, job })) =
                         (&mut pipeline, request)
                     {
-                        let result = translate_request(pipeline, config, *device, &input, &job);
-                        if let State::Done { text, .. } = &result
-                            && !job.is_canceled()
-                        {
-                            if recent_results.len() == MAX_RECENT_RESULTS {
-                                recent_results.pop_back();
+                        match translate_request(
+                            pipeline,
+                            config,
+                            *device,
+                            input,
+                            &job,
+                            &recent_results,
+                        ) {
+                            Ok(result) if !job.is_canceled() => {
+                                let state = State::Done {
+                                    device: *device,
+                                    text: result.text.clone(),
+                                };
+                                if recent_results.len() == MAX_RECENT_RESULTS {
+                                    recent_results.pop_back();
+                                }
+                                recent_results.push_front(result);
+                                job.finish(state);
                             }
-                            recent_results.push_front((input, *device, text.clone()));
+                            Ok(_) => job.finish(State::Canceled),
+                            Err(state) => job.finish(state),
                         }
-                        job.finish(result);
                     }
                 }
             })?;
@@ -420,6 +455,15 @@ fn contains_new_marker(buffer: &str, previous_len: usize) -> bool {
     })
 }
 
+fn contains_marker_at_seam(prefix: &str, suffix: &str) -> bool {
+    !prefix.is_empty()
+        && MARKERS.iter().any(|marker| {
+            marker.char_indices().skip(1).any(|(split, _)| {
+                prefix.ends_with(&marker[..split]) && suffix.starts_with(&marker[split..])
+            })
+        })
+}
+
 fn source_segments(mut remaining: &str) -> impl Iterator<Item = (&str, &str)> {
     std::iter::from_fn(move || {
         if remaining.is_empty() {
@@ -456,52 +500,73 @@ fn translate_request(
     pipeline: &mut LlmPipeline,
     config: &GenerationConfig,
     device: Device,
-    input: &Input,
+    input: Input,
     job: &Arc<Job>,
-) -> State {
+    recent_results: &VecDeque<CachedTranslation>,
+) -> Result<CachedTranslation, State> {
+    const OUTPUT_LIMIT: State =
+        State::Failed("The translation reached its output limit. Try a shorter passage.");
     let mut output = String::new();
-    let mut translated_segments: Vec<(&str, Range<usize>)> = Vec::new();
+    let mut translated_segments: Vec<TranslatedSegment> = Vec::new();
+    let mut source_start = 0;
+    let multi_segment = input.text.len() > MAX_SEGMENT_BYTES;
     for (segment, separator) in source_segments(&input.text) {
         if job.is_canceled() {
-            return State::Canceled;
+            return Err(State::Canceled);
         }
         let previous_len = output.len();
-        if let Some((_, range)) = translated_segments
+        if let Some(previous) = translated_segments
             .iter()
-            .find(|(source, _)| *source == segment)
+            .find(|previous| input.text.get(previous.source.clone()) == Some(segment))
         {
-            if range.len() > MAX_OUTPUT - previous_len {
-                return State::Failed(
-                    "The translation reached its output limit. Try a shorter passage.",
-                );
+            if previous.output.len() > MAX_OUTPUT - previous_len {
+                return Err(OUTPUT_LIMIT);
             }
-            output.extend_from_within(range.clone());
+            output.extend_from_within(previous.output.clone());
+        } else if multi_segment
+            && let Some(text) = recent_results
+                .iter()
+                .filter(|result| {
+                    result.input.source == input.source && result.input.target == input.target
+                })
+                .find_map(|result| result.lookup_segment(segment))
+        {
+            if text.len() > MAX_OUTPUT - previous_len {
+                return Err(OUTPUT_LIMIT);
+            }
+            output.push_str(text);
         } else {
             let prompt = prompt(segment, input.source, input.target);
             match generate(pipeline, config, device, &prompt, &output, job) {
                 State::Done { text, .. } => output.push_str(&text),
-                other => return other,
-            }
-            if input.text.len() > MAX_SEGMENT_BYTES {
-                translated_segments.push((segment, previous_len..output.len()));
+                other => return Err(other),
             }
         }
+        // These ranges come from slices of the validated input and assembled output.
+        let source_end = source_start + segment.len();
+        if multi_segment {
+            translated_segments.push(TranslatedSegment {
+                source: source_start..source_end,
+                output: previous_len..output.len(),
+            });
+        }
+        source_start = source_end + separator.len();
         if separator.len() > MAX_OUTPUT - output.len() {
-            return State::Failed(
-                "The translation reached its output limit. Try a shorter passage.",
-            );
+            return Err(OUTPUT_LIMIT);
         }
         output.push_str(separator);
         if contains_new_marker(&output, previous_len) {
-            return State::Failed(
+            return Err(State::Failed(
                 "The model returned unexpected output. Try rephrasing the source.",
-            );
+            ));
         }
     }
-    State::Done {
+    Ok(CachedTranslation {
+        input,
         device,
         text: output,
-    }
+        segments: translated_segments,
+    })
 }
 
 fn generate(
@@ -563,6 +628,10 @@ fn generate(
             .min()
             .unwrap_or(buffer.len());
         if end != visible_end {
+            if contains_marker_at_seam(&prefix, &buffer[..end]) {
+                stream_invalid.store(true, Ordering::Relaxed);
+                return StreamingStatus::Cancel;
+            }
             visible_end = end;
             last_refresh = Some(Instant::now());
             let mut partial = String::with_capacity(prefix.len() + end);
@@ -655,9 +724,61 @@ mod tests {
                 let previous_len = buffer.len();
                 buffer.push_str(&marker[boundary..]);
                 assert!(contains_new_marker(&buffer, previous_len), "{marker}");
+                if boundary > 0 {
+                    assert!(contains_marker_at_seam(
+                        &buffer[..previous_len],
+                        &buffer[previous_len..]
+                    ));
+                }
             }
         }
         assert!(!contains_new_marker("日本語🙂abc", "日本語🙂a".len()));
+    }
+
+    #[test]
+    #[ignore = "requires the prepared Hy-MT2 model and OpenVINO libraries"]
+    fn edited_passage_reuses_unchanged_sections() -> io::Result<()> {
+        let (mut pipeline, device) = load().map_err(io::Error::other)?;
+        let config = generation_config(&pipeline).map_err(io::Error::other)?;
+        let job = Arc::new(Job {
+            canceled: AtomicBool::new(false),
+            update: Mutex::new(None),
+            repaint: egui::Context::default(),
+        });
+        let paragraph_break = "\n".repeat(MAX_SEGMENT_BYTES);
+        let input = |middle: &str| Input {
+            text: format!(
+                "De trein vertrekt om 14:35.{paragraph_break}{middle}{paragraph_break}De bibliotheek sluit om acht uur."
+            ),
+            source: DUTCH,
+            target: ENGLISH,
+        };
+        let mut translate = |input, recent| {
+            translate_request(&mut pipeline, &config, device, input, &job, recent).map_err(
+                |state| match state {
+                    State::Failed(reason) => io::Error::other(reason),
+                    _ => io::Error::other("expected a finished translation"),
+                },
+            )
+        };
+        let empty = VecDeque::new();
+        let original = translate(input("Tot morgen."), &empty)?;
+        let recent = VecDeque::from([original]);
+        let started = Instant::now();
+        let full = translate(input("Tot vanavond."), &empty)?;
+        let full_duration = started.elapsed();
+        let started = Instant::now();
+        let edited = translate(input("Tot vanavond."), &recent)?;
+        let reuse_duration = started.elapsed();
+        assert_eq!(edited.text, full.text);
+        assert_eq!(edited.text.matches(&paragraph_break).count(), 2);
+        assert_ne!(edited.text, recent[0].text);
+        eprintln!(
+            "edit_full_ms={} edit_reuse_ms={}",
+            full_duration.as_millis(),
+            reuse_duration.as_millis()
+        );
+        Ok(())
     }
 
     #[test]
