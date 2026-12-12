@@ -6,9 +6,7 @@
   "command": "local-translate",
   "finish-args": [
     "--socket=wayland",
-    "--device=dri",
-    "--env=OCL_ICD_VENDORS=/app/etc/OpenCL/vendors",
-    "--env=OPENVINO_TELEMETRY_OPTOUT=1"
+    "--device=dri"
   ],
   "modules": [
     {

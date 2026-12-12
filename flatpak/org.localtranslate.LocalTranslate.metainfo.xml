@@ -10,7 +10,7 @@
   </developer>
   <description>
     <p>Translate text between languages and look up English words on your Linux desktop, without an internet connection.</p>
-    <p>The Translator uses the bundled Hy-MT2 model and supports cancellation with partial results. The Dictionary uses Open English WordNet 2025 for definitions, synonyms, antonyms and example sentences where available.</p>
+    <p>The Translator uses bundled Firefox translation models on the CPU and supports cancellation with partial results. The Dictionary uses Open English WordNet 2025 for definitions, synonyms, antonyms and example sentences where available.</p>
     <p>The application runs natively on Wayland and processes text on the device without requiring network or broad filesystem permissions.</p>
   </description>
   <launchable type="desktop-id">org.localtranslate.LocalTranslate.desktop</launchable>

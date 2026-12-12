@@ -180,7 +180,7 @@ impl Translator {
         {
             self.ensure_worker(ui.ctx());
             if let Some(worker) = &self.worker {
-                worker.prepare();
+                worker.prepare(self.source_language, self.target_language);
             }
         }
     }
@@ -215,13 +215,13 @@ impl Translator {
         };
         match update {
             State::Loading => self.status = "Loading the translation model…".into(),
-            State::Running { device, partial } => {
-                self.status = format!("Translating · {}", device.label());
+            State::Running { partial } => {
+                self.status = "Translating · CPU".into();
                 self.translation = partial;
             }
-            State::Done { device, text } => {
+            State::Done { text } => {
                 self.translation = text;
-                self.status = format!("Ready · {}", device.label());
+                self.status = "Ready · CPU".into();
                 self.active = None;
             }
             State::Failed(message) => {
@@ -359,7 +359,7 @@ mod tests {
         let bounds = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(540.0, 360.0));
         let (resume, loading) = mpsc::channel::<()>();
         let mut translator = Translator::default();
-        translator.worker = Some(Worker::with_loader(context.clone(), move || {
+        translator.worker = Some(Worker::with_loader(context.clone(), move |_, _| {
             let _ = loading.recv_timeout(Duration::from_secs(5));
             Err("Test loader finished.")
         })?);
