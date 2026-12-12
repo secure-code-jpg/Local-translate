@@ -31,3 +31,6 @@ pub fn run() -> io::Result<()> {
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod baseline;
