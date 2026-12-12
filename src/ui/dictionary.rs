@@ -3,6 +3,7 @@ use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::thread;
 
 use eframe::egui;
+use egui::text::{CCursor, CCursorRange};
 
 use crate::dictionary::{MAX_QUERY_BYTES, Meaning, WordNet};
 
@@ -66,7 +67,13 @@ impl Dictionary {
                     for word in &search.suggestions {
                         if ui.button(word.as_str()).clicked() {
                             self.query.clone_from(word);
+                            let mut state =
+                                egui::TextEdit::load_state(ui.ctx(), editor.id).unwrap_or_default();
+                            let end = CCursor::end_of_str(&self.query);
+                            state.cursor.set_char_range(Some(CCursorRange::one(end)));
+                            state.store(ui.ctx(), editor.id);
                             editor.request_focus();
+                            ui.ctx().request_repaint();
                         }
                     }
                 });
@@ -210,6 +217,60 @@ fn display(word: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[ignore = "requires the prepared WordNet files"]
+    fn typing_after_a_suggestion_appends_to_the_selected_phrase() -> io::Result<()> {
+        let context = egui::Context::default();
+        let mut dictionary = Dictionary {
+            data: Data::Ready(Box::new(WordNet::installed()?)),
+            ..Default::default()
+        };
+        let mut render = |events| {
+            let frame = context.run_ui(
+                egui::RawInput {
+                    events,
+                    ..Default::default()
+                },
+                |ui| dictionary.show(ui),
+            );
+            let suggestion = frame.shapes.iter().find_map(|shape| {
+                if let egui::Shape::Text(text) = &shape.shape
+                    && text.galley.text() == "ice cream"
+                {
+                    Some(text.galley.rect.translate(text.pos.to_vec2()).center())
+                } else {
+                    None
+                }
+            });
+            frame.drop_without_applying_deltas();
+            suggestion
+        };
+        let click = |pos, pressed| {
+            vec![
+                egui::Event::PointerMoved(pos),
+                egui::Event::PointerButton {
+                    pos,
+                    button: egui::PointerButton::Primary,
+                    pressed,
+                    modifiers: egui::Modifiers::NONE,
+                },
+            ]
+        };
+        render(vec![]);
+        for pressed in [true, false] {
+            render(click(egui::pos2(60.0, 28.0), pressed));
+        }
+        render(vec![egui::Event::Text("ice cr".into())]);
+        let suggestion =
+            render(vec![]).ok_or_else(|| io::Error::other("missing ice cream button"))?;
+        for pressed in [true, false] {
+            render(click(suggestion, pressed));
+        }
+        render(vec![egui::Event::Text("s".into())]);
+        assert_eq!(dictionary.query, "ice creams");
+        Ok(())
+    }
 
     #[test]
     #[ignore = "requires the prepared WordNet files"]

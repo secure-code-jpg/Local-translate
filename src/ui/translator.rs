@@ -10,11 +10,13 @@ pub struct Translator {
     target_language: Language,
     source_picker: LanguagePicker,
     target_picker: LanguagePicker,
+    source_width: Option<f32>,
+    output_width: Option<f32>,
     source: String,
     translation: String,
     worker: Option<Worker>,
     active: Option<Arc<Job>>,
-    status: String,
+    status: &'static str,
 }
 
 impl Default for Translator {
@@ -24,11 +26,13 @@ impl Default for Translator {
             target_language: ENGLISH,
             source_picker: LanguagePicker::default(),
             target_picker: LanguagePicker::default(),
+            source_width: None,
+            output_width: None,
             source: String::new(),
             translation: String::new(),
             worker: None,
             active: None,
-            status: String::new(),
+            status: "Ready",
         }
     }
 }
@@ -41,58 +45,51 @@ impl Translator {
         {
             self.stop();
         }
-        let busy = self.active.is_some();
-        let shortcut = !busy
-            && ui.input_mut(|input| {
-                input.consume_shortcut(&egui::KeyboardShortcut::new(
-                    egui::Modifiers::CTRL,
-                    egui::Key::Enter,
-                ))
-            });
+        let shortcut = ui.input_mut(|input| {
+            input.consume_shortcut(&egui::KeyboardShortcut::new(
+                egui::Modifiers::CTRL,
+                egui::Key::Enter,
+            ))
+        });
         let previous_pair = (self.source_language, self.target_language);
         let mut swapped = false;
-        ui.add_enabled_ui(!busy, |ui| {
-            ui.horizontal(|ui| {
-                let picker_width = (ui.available_width() - 92.0) / 2.0;
-                ui.vertical(|ui| {
-                    self.source_picker.show(
-                        ui,
-                        "Source language",
-                        &mut self.source_language,
-                        self.target_language,
-                        picker_width,
-                    );
-                });
-                ui.vertical(|ui| {
-                    ui.add_space(
-                        ui.text_style_height(&egui::TextStyle::Body) + ui.spacing().item_spacing.y,
-                    );
-                    if ui.button("⇄ Swap").clicked() {
-                        self.swap();
-                        swapped = true;
-                    }
-                });
-                ui.vertical(|ui| {
-                    self.target_picker.show(
-                        ui,
-                        "Target language",
-                        &mut self.target_language,
-                        self.source_language,
-                        picker_width,
-                    );
-                });
-            })
+        ui.horizontal(|ui| {
+            let picker_width = (ui.available_width() - 92.0) / 2.0;
+            ui.vertical(|ui| {
+                self.source_picker.show(
+                    ui,
+                    "Source language",
+                    &mut self.source_language,
+                    self.target_language,
+                    picker_width,
+                );
+            });
+            ui.vertical(|ui| {
+                ui.add_space(
+                    ui.text_style_height(&egui::TextStyle::Body) + ui.spacing().item_spacing.y,
+                );
+                if ui.button("⇄ Swap").clicked() {
+                    self.swap();
+                    swapped = true;
+                }
+            });
+            ui.vertical(|ui| {
+                self.target_picker.show(
+                    ui,
+                    "Target language",
+                    &mut self.target_language,
+                    self.source_language,
+                    picker_width,
+                );
+            });
         });
-        if previous_pair != (self.source_language, self.target_language) {
-            if !swapped {
-                self.translation.clear();
-            }
-            self.status.clear();
+        if !swapped && previous_pair != (self.source_language, self.target_language) {
+            self.invalidate();
         }
 
         let translate = ui
             .horizontal(|ui| {
-                let clicked = if busy {
+                let clicked = if self.active.is_some() {
                     if ui.button("Stop").on_hover_text("Esc").clicked() {
                         self.stop();
                         ui.ctx().request_repaint();
@@ -100,8 +97,8 @@ impl Translator {
                     false
                 } else {
                     ui.add_enabled(
-                        !self.source.trim().is_empty()
-                            && self.source.len() <= translation::MAX_INPUT,
+                        self.source.len() <= translation::MAX_INPUT
+                            && !self.source.trim().is_empty(),
                         egui::Button::new("Translate"),
                     )
                     .on_hover_text("Ctrl+Enter")
@@ -109,44 +106,40 @@ impl Translator {
                 };
                 ui.label(if self.source.len() > translation::MAX_INPUT {
                     "Source exceeds the 20,000-byte limit."
-                } else if self.status.is_empty() {
-                    "Ready"
                 } else {
-                    &self.status
+                    self.status
                 });
                 clicked
             })
             .inner;
 
-        let busy = self.active.is_some();
         let panel_height = (ui.available_height() - 65.0).max(100.0);
         let mut source_changed = false;
         ui.columns(2, |columns| {
             let source = &mut columns[0];
             let label = source.label("Source text");
-            let editor = if busy {
-                let mut read_only = self.source.as_str();
-                text_panel(source, "source-text", &mut read_only, panel_height)
-            } else {
-                text_panel(source, "source-text", &mut self.source, panel_height)
-            }
+            let editor = text_panel(
+                source,
+                "source-text",
+                &mut self.source,
+                panel_height,
+                &mut self.source_width,
+            )
             .labelled_by(label.id);
             if editor.changed() {
                 source_changed = true;
-                self.translation.clear();
-                self.status.clear();
+                self.invalidate();
             }
             source.horizontal(|ui| {
                 if ui
-                    .add_enabled(!busy && !self.source.is_empty(), egui::Button::new("Clear"))
+                    .add_enabled(!self.source.is_empty(), egui::Button::new("Clear"))
                     .clicked()
                 {
-                    self.status.clear();
                     self.source.clear();
-                    self.translation.clear();
+                    self.invalidate();
                     editor.request_focus();
                 }
-                if ui.add_enabled(!busy, egui::Button::new("Paste")).clicked() {
+                if ui.button("Paste").clicked() {
                     editor.request_focus();
                     ui.ctx()
                         .send_viewport_cmd(egui::ViewportCommand::RequestPaste);
@@ -160,6 +153,7 @@ impl Translator {
                 "translated-text",
                 &mut self.translation.as_str(),
                 panel_height,
+                &mut self.output_width,
             )
             .labelled_by(label.id);
             output.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -171,7 +165,7 @@ impl Translator {
                 }
             });
         });
-        if translate || shortcut {
+        if translate || (shortcut && self.active.is_none()) {
             self.start(ui.ctx());
         } else if source_changed
             && self.worker.is_none()
@@ -189,7 +183,7 @@ impl Translator {
         if self.worker.is_none() {
             match Worker::launch(context.clone()) {
                 Ok(worker) => self.worker = Some(worker),
-                Err(_) => self.status = "The translation worker could not start.".into(),
+                Err(_) => self.status = "The translation worker could not start.",
             }
         }
     }
@@ -201,10 +195,10 @@ impl Translator {
                 Ok(job) => {
                     self.active = Some(job);
                     self.translation.clear();
-                    self.status = "Waiting for the translator…".into();
+                    self.status = "Waiting for the translator…";
                     context.request_repaint();
                 }
-                Err(message) => self.status = message.into(),
+                Err(message) => self.status = message,
             }
         }
     }
@@ -214,48 +208,60 @@ impl Translator {
             return;
         };
         match update {
-            State::Loading => self.status = "Loading the translation model…".into(),
+            State::Loading => self.status = "Loading the translation model…",
             State::Running { partial } => {
-                self.status = "Translating · CPU".into();
+                self.status = "Translating · CPU";
                 self.translation = partial;
             }
             State::Done { text } => {
                 self.translation = text;
-                self.status = "Ready · CPU".into();
+                self.status = "Ready · CPU";
                 self.active = None;
             }
             State::Failed(message) => {
                 self.translation.clear();
-                self.status = message.into();
+                self.status = message;
                 self.active = None;
             }
             State::Canceled => {
-                self.status = "Translation stopped.".into();
+                self.status = "Translation stopped.";
                 self.active = None;
             }
+        }
+    }
+
+    fn invalidate(&mut self) {
+        self.cancel_active();
+        self.translation.clear();
+        self.status = "Ready";
+    }
+
+    fn cancel_active(&mut self) {
+        if let Some(job) = self.active.take() {
+            job.cancel();
         }
     }
 
     fn stop(&mut self) {
-        if let Some(job) = self.active.take() {
-            job.cancel();
-            self.status = "Translation stopped.".into();
-        }
+        self.cancel_active();
+        self.status = "Translation stopped.";
     }
 
     fn swap(&mut self) {
         std::mem::swap(&mut self.source_language, &mut self.target_language);
-        if !self.translation.is_empty() {
+        // A partial result must never replace the user's source text.
+        if self.active.is_some() || self.translation.is_empty() {
+            self.invalidate();
+        } else {
             std::mem::swap(&mut self.source, &mut self.translation);
+            self.status = "Ready";
         }
     }
 }
 
 impl Drop for Translator {
     fn drop(&mut self) {
-        if let Some(job) = &self.active {
-            job.cancel();
-        }
+        self.cancel_active();
     }
 }
 
@@ -264,7 +270,39 @@ fn text_panel(
     id: &str,
     text: &mut dyn egui::TextBuffer,
     height: f32,
+    unwrapped_width: &mut Option<f32>,
 ) -> egui::Response {
+    let mut layout = |ui: &egui::Ui, buffer: &dyn egui::TextBuffer, available: f32| {
+        let font = egui::TextStyle::Body.resolve(ui.style());
+        let visuals = ui.visuals();
+        let color = visuals
+            .override_text_color
+            .unwrap_or_else(|| visuals.widgets.inactive.text_color());
+        let spacing = ui.spacing().extra_text_line_spacing;
+        ui.fonts_mut(|fonts| {
+            let line_height = fonts.row_height(&font) + spacing;
+            let mut measure = |width| {
+                let mut job = egui::text::LayoutJob::simple(
+                    buffer.as_str().to_owned(),
+                    font.clone(),
+                    color,
+                    width,
+                );
+                job.keep_trailing_whitespace = true;
+                job.sections[0].format.line_height = Some(line_height);
+                fonts.layout_job(job)
+            };
+            // Egui keys layouts by width. Use one cache key across resizes when
+            // every paragraph fits, and recheck after edits or font changes.
+            let fits = unwrapped_width.is_some_and(|width| width < available);
+            let mut galley = measure(if fits { f32::INFINITY } else { available });
+            *unwrapped_width = Some(galley.intrinsic_size().x);
+            if fits && galley.intrinsic_size().x >= available {
+                galley = measure(available);
+            }
+            galley
+        })
+    };
     let width = ui.available_width();
     egui::ScrollArea::vertical()
         .id_salt(id)
@@ -272,7 +310,9 @@ fn text_panel(
         .show(ui, |ui| {
             ui.add_sized(
                 [width, height],
-                egui::TextEdit::multiline(text).desired_width(width),
+                egui::TextEdit::multiline(text)
+                    .desired_width(width)
+                    .layouter(&mut layout),
             )
         })
         .inner
@@ -401,6 +441,125 @@ mod tests {
         Ok(())
     }
 
+    #[test]
+    fn resized_text_matches_default_editor_wrapping_and_style() {
+        let context = egui::Context::default();
+        let mut cached = None;
+        let mut text = "Trein 14:35  \nUtrecht naar Amsterdam\n日本語".to_owned();
+        for width in [340.0, 510.0, 80.0, 460.0, 95.0] {
+            if width == 95.0 {
+                text.push_str(" — next stop, Utrecht.");
+            }
+            let frame = context.run_ui(Default::default(), |ui| {
+                ui.set_width(width);
+                text_panel(ui, "test", &mut text, 160.0, &mut cached);
+                ui.add_sized(
+                    [width, 160.0],
+                    egui::TextEdit::multiline(&mut text).desired_width(width),
+                );
+            });
+            let galleys: Vec<_> = frame
+                .shapes
+                .iter()
+                .filter_map(|shape| {
+                    if let egui::Shape::Text(label) = &shape.shape
+                        && label.galley.text() == text
+                    {
+                        Some(&label.galley)
+                    } else {
+                        None
+                    }
+                })
+                .collect();
+            assert_eq!(galleys.len(), 2);
+            assert_eq!(galleys[0].rows, galleys[1].rows);
+            assert_eq!(galleys[0].job.sections, galleys[1].job.sections);
+            frame.drop_without_applying_deltas();
+        }
+    }
+
+    pub(super) fn render(
+        translator: &mut Translator,
+        context: &egui::Context,
+        width: f32,
+        events: Vec<egui::Event>,
+    ) -> egui::Pos2 {
+        let frame = context.run_ui(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(width, 620.0),
+                )),
+                events,
+                ..Default::default()
+            },
+            |ui| translator.show(ui),
+        );
+        let swap = frame
+            .shapes
+            .iter()
+            .find_map(|clipped| match &clipped.shape {
+                egui::Shape::Text(text) if text.galley.text() == "⇄ Swap" => {
+                    Some(text.galley.rect.translate(text.pos.to_vec2()).center())
+                }
+                _ => None,
+            });
+        frame.drop_without_applying_deltas();
+        swap.expect("Swap should be visible")
+    }
+
+    pub(super) fn click(translator: &mut Translator, context: &egui::Context, pos: egui::Pos2) {
+        for pressed in [true, false] {
+            let event = egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: egui::Modifiers::NONE,
+            };
+            render(
+                translator,
+                context,
+                920.0,
+                vec![egui::Event::PointerMoved(pos), event],
+            );
+        }
+    }
+
+    #[test]
+    fn editing_or_swapping_supersedes_work_without_losing_source() -> io::Result<()> {
+        let context = egui::Context::default();
+        let (resume, loading) = mpsc::sync_channel::<()>(1);
+        let mut translator = Translator::default();
+        translator.worker = Some(Worker::with_loader(context.clone(), move |_, _| {
+            let _ = loading.recv_timeout(Duration::from_secs(5));
+            Err("Test loader finished.")
+        })?);
+        translator.source = "Een lange zin.".into();
+        translator.start(&context);
+        translator.translation = "A long".into();
+        let swap = render(&mut translator, &context, 920.0, vec![]);
+        click(&mut translator, &context, swap);
+        assert!(translator.active.is_none());
+        assert_eq!(translator.source_language, ENGLISH);
+        assert_eq!(translator.source, "Een lange zin.");
+        assert!(translator.translation.is_empty());
+
+        translator.start(&context);
+        translator.translation = "Another partial".into();
+        click(&mut translator, &context, egui::pos2(100.0, 150.0));
+        render(
+            &mut translator,
+            &context,
+            920.0,
+            vec![egui::Event::Text("!".into())],
+        );
+        assert!(translator.source.contains('!'));
+        assert!(translator.active.is_none());
+        assert!(translator.translation.is_empty());
+        drop(resume);
+        Ok(())
+    }
+
     fn button_in_bounds(
         shapes: &[egui::epaint::ClippedShape],
         label: &str,
@@ -428,3 +587,6 @@ mod tests {
         assert!(translator.translation.is_empty());
     }
 }
+
+#[cfg(test)]
+mod benchmark;

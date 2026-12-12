@@ -7,9 +7,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, SyncSender, TrySendError};
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
-use std::time::Duration;
-#[cfg(test)]
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use eframe::egui;
 mod firefox;
@@ -24,6 +22,7 @@ const MAX_SEGMENT_BYTES: usize = 2048;
 const MAX_SEGMENT_OUTPUT: usize = 32 * 1024;
 const MAX_OUTPUT: usize = 128 * 1024;
 const MAX_RECENT_RESULTS: usize = 4;
+const PROGRESS_INTERVAL: Duration = Duration::from_millis(100);
 const MODEL_IDLE_TIMEOUT: Duration = Duration::from_secs(60);
 const MARKERS: &[&str] = &["<｜", "<think", "</think", "<|", "[INST]", "[/INST]"];
 
@@ -206,6 +205,7 @@ impl Worker {
                         source: input.source,
                         target: input.target,
                     };
+                    let mut last_partial: Option<Instant> = None;
                     let result =
                         translate_request(input, &job, &recent_results, |segment, partial| {
                             let engine = match &mut pipeline {
@@ -221,9 +221,18 @@ impl Worker {
                                     )
                                 }
                             };
-                            job.publish(State::Running {
-                                partial: partial.to_owned(),
-                            });
+                            // Send the first visible text immediately. Never delay a final result.
+                            if partial.is_empty()
+                                || last_partial
+                                    .is_none_or(|last| last.elapsed() >= PROGRESS_INTERVAL)
+                            {
+                                if !partial.is_empty() {
+                                    last_partial = Some(Instant::now());
+                                }
+                                job.publish(State::Running {
+                                    partial: partial.to_owned(),
+                                });
+                            }
                             engine.translate(route, segment, &job)
                         });
                     match result {

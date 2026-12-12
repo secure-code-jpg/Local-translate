@@ -1,4 +1,4 @@
-use std::io::{self, BufRead, BufReader, Read, Write};
+use std::io::{self, BufRead, BufReader, Write};
 use std::os::fd::OwnedFd;
 use std::os::unix::net::UnixStream;
 use std::path::Path;
@@ -36,7 +36,6 @@ impl Engine {
             Path::new("assets/firefox")
         };
         let (parent, child) = UnixStream::pair()?;
-        parent.set_read_timeout(Some(Duration::from_millis(50)))?;
         parent.set_write_timeout(Some(Duration::from_secs(1)))?;
         let process = Command::new(root.join("node"))
             .env_remove("NODE_OPTIONS")
@@ -100,29 +99,43 @@ impl Engine {
 
         let deadline = Instant::now() + Duration::from_secs(30);
         let mut output = Vec::with_capacity(text.len() + 1);
-        let mut reader = (&mut self.socket).take((MAX_SEGMENT_OUTPUT + 1) as u64);
+        // Cancellation shuts down this socket. Only the segment deadline needs a timer.
         loop {
             if job.is_canceled() {
                 return Err(State::Canceled);
             }
-            if Instant::now() >= deadline {
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            if remaining.is_zero() {
                 return Err(State::Failed("Firefox translation timed out."));
             }
-            match reader.read_until(0, &mut output) {
+            self.socket
+                .get_ref()
+                .set_read_timeout(Some(remaining))
+                .map_err(|_| FAILED)?;
+            let chunk = match self.socket.fill_buf() {
                 Err(error)
                     if matches!(
                         error.kind(),
-                        io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut
+                        io::ErrorKind::WouldBlock
+                            | io::ErrorKind::TimedOut
+                            | io::ErrorKind::Interrupted
                     ) =>
                 {
                     continue;
                 }
-                Err(_) | Ok(0) => return Err(FAILED),
-                Ok(_) => break,
+                Err(_) | Ok([]) => return Err(FAILED),
+                Ok(chunk) => chunk,
+            };
+            let end = chunk.iter().position(|byte| *byte == 0);
+            let count = end.unwrap_or(chunk.len());
+            if count > MAX_SEGMENT_OUTPUT - output.len() {
+                return Err(FAILED);
             }
-        }
-        if output.pop() != Some(0) {
-            return Err(FAILED);
+            output.extend_from_slice(&chunk[..count]);
+            self.socket.consume(count + usize::from(end.is_some()));
+            if end.is_some() {
+                break;
+            }
         }
         let translated = String::from_utf8(output).map_err(|_| FAILED)?;
         if translated.trim().is_empty() || translated.contains(char::REPLACEMENT_CHARACTER) {
