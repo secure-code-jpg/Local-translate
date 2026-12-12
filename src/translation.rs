@@ -1,61 +1,34 @@
 use std::collections::VecDeque;
 use std::io;
-use std::num::NonZeroUsize;
 use std::ops::Range;
-use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, SyncSender, TrySendError};
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
+#[cfg(test)]
 use std::time::{Duration, Instant};
 
 use eframe::egui;
-use openvino_genai::{GenerationConfig, LlmPipeline, SetupError, Streamer, StreamingStatus};
-
+mod firefox;
 use crate::languages::Language;
+use firefox::Engine;
 
 mod benchmark;
 pub use benchmark::run as run_benchmark;
 
 pub const MAX_INPUT: usize = 20_000;
 const MAX_SEGMENT_BYTES: usize = 2048;
-const MAX_TOKENS: usize = 1536;
-const MAX_CPU_THREADS: usize = 4;
 const MAX_SEGMENT_OUTPUT: usize = 32 * 1024;
 const MAX_OUTPUT: usize = 128 * 1024;
 const MAX_RECENT_RESULTS: usize = 4;
-const STREAM_REFRESH_INTERVAL: Duration = Duration::from_millis(32);
 const MARKERS: &[&str] = &["<｜", "<think", "</think", "<|", "[INST]", "[/INST]"];
-const MARKER_STARTS: [char; 2] = ['<', '['];
 
 pub enum State {
     Loading,
-    Running { device: Device, partial: String },
-    Done { device: Device, text: String },
+    Running { partial: String },
+    Done { text: String },
     Failed(&'static str),
     Canceled,
-}
-
-#[derive(Clone, Copy)]
-pub enum Device {
-    Gpu,
-    CpuFallback,
-}
-
-impl Device {
-    fn id(self) -> &'static str {
-        match self {
-            Self::Gpu => "GPU.0",
-            Self::CpuFallback => "CPU",
-        }
-    }
-
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Gpu => "Intel GPU",
-            Self::CpuFallback => "CPU fallback",
-        }
-    }
 }
 
 pub struct Job {
@@ -114,7 +87,6 @@ struct TranslatedSegment {
 
 struct CachedTranslation {
     input: Input,
-    device: Device,
     text: String,
     segments: Vec<TranslatedSegment>,
 }
@@ -137,7 +109,7 @@ struct Request {
 }
 
 enum Wake {
-    Prepare,
+    Prepare(Language, Language),
     Translate,
 }
 
@@ -155,13 +127,13 @@ impl Worker {
 
     pub(crate) fn with_loader(
         repaint: egui::Context,
-        load: impl Fn() -> Result<(LlmPipeline, Device), &'static str> + Send + 'static,
+        load: impl Fn(Language, Language) -> Result<Engine, &'static str> + Send + 'static,
     ) -> io::Result<Self> {
         let pending = Arc::new(Mutex::new(None::<Request>));
         let inbox = Arc::clone(&pending);
         let (sender, receiver) = mpsc::sync_channel(1);
         let thread = thread::Builder::new()
-            .name("hy-mt2".into())
+            .name("firefox".into())
             .spawn(move || {
                 let mut pipeline = None;
                 let mut recent_results: VecDeque<CachedTranslation> = VecDeque::new();
@@ -181,46 +153,39 @@ impl Worker {
                             && let Some(result) = recent_results.remove(position)
                         {
                             job.finish(State::Done {
-                                device: result.device,
                                 text: result.text.clone(),
                             });
                             recent_results.push_front(result);
                             continue;
                         }
-                    } else if matches!(wake, Wake::Translate) {
-                        continue;
                     }
-                    if pipeline.is_none() {
+                    let (source, target) = match (&request, wake) {
+                        (Some(request), _) => (request.input.source, request.input.target),
+                        (None, Wake::Prepare(source, target)) => (source, target),
+                        (None, Wake::Translate) => continue,
+                    };
+                    if pipeline
+                        .as_ref()
+                        .is_none_or(|engine: &Engine| !engine.matches(source, target))
+                    {
+                        pipeline = None;
                         if let Some(request) = &request {
                             request.job.publish(State::Loading);
                         }
-                        match load().and_then(|(model, device)| {
-                            let config = generation_config(&model)?;
-                            Ok((model, device, config))
-                        }) {
-                            Ok(loaded) => pipeline = Some(loaded),
+                        match load(source, target) {
+                            Ok(engine) => pipeline = Some(engine),
                             Err(message) => {
-                                if let Some(request) = &request {
+                                if let Some(request) = request {
                                     request.job.finish(State::Failed(message));
                                 }
                                 continue;
                             }
                         }
                     }
-                    if let (Some((pipeline, device, config)), Some(Request { input, job })) =
-                        (&mut pipeline, request)
-                    {
-                        match translate_request(
-                            pipeline,
-                            config,
-                            *device,
-                            input,
-                            &job,
-                            &recent_results,
-                        ) {
+                    if let (Some(engine), Some(Request { input, job })) = (&mut pipeline, request) {
+                        match translate_request(engine, input, &job, &recent_results) {
                             Ok(result) if !job.is_canceled() => {
                                 let state = State::Done {
-                                    device: *device,
                                     text: result.text.clone(),
                                 };
                                 if recent_results.len() == MAX_RECENT_RESULTS {
@@ -230,7 +195,11 @@ impl Worker {
                                 job.finish(state);
                             }
                             Ok(_) => job.finish(State::Canceled),
-                            Err(state) => job.finish(state),
+                            Err(state) => {
+                                // A canceled or failed exchange may leave an unread reply.
+                                pipeline = None;
+                                job.finish(state);
+                            }
                         }
                     }
                 }
@@ -243,9 +212,9 @@ impl Worker {
         })
     }
 
-    pub fn prepare(&self) {
+    pub fn prepare(&self, source: Language, target: Language) {
         if let Some(sender) = &self.sender {
-            let _ = sender.try_send(Wake::Prepare);
+            let _ = sender.try_send(Wake::Prepare(source, target));
         }
     }
 
@@ -317,135 +286,8 @@ impl Drop for Worker {
     }
 }
 
-fn prompt(text: &str, source: Language, target: Language) -> String {
-    let script = match target.code {
-        "zh-Hant" => Some("繁體中文"),
-        "bo" => Some("བོད་སྐད།"),
-        "ug" => Some("ئۇيغۇرچە"),
-        _ => None,
-    };
-    if let Some(script) = script {
-        return format!(
-            "Translate from {} to {} ({script}). Output only the translation in {script}:\n\n{text}",
-            source.model_name, target.model_name,
-        );
-    }
-    format!(
-        "Translate the following text from {} into {}. Note that you should only output the translated result without any additional explanation:\n\n{text}",
-        source.model_name, target.model_name,
-    )
-}
-
-fn load_model() -> Result<&'static str, &'static str> {
-    let packaged = Path::new("/.flatpak-info").exists();
-    let model = if packaged {
-        "/app/share/hy-mt2"
-    } else {
-        "assets/hy-mt2"
-    };
-    let path = Path::new(model);
-    for filename in [
-        "openvino_model.xml",
-        "openvino_model.bin",
-        "openvino_tokenizer.xml",
-        "openvino_tokenizer.bin",
-        "openvino_detokenizer.xml",
-        "openvino_detokenizer.bin",
-        "chat_template.jinja",
-        "generation_config.json",
-    ] {
-        if !path.join(filename).is_file() {
-            return Err("The local Hy-MT2 model or tokenizer is missing.");
-        }
-    }
-    if packaged {
-        openvino_genai::load_from("/app/lib/libopenvino_genai_c.so")
-    } else {
-        openvino_genai::load()
-    }
-    .map_err(|_| "OpenVINO GenAI could not load.")?;
-    Ok(model)
-}
-
-fn load() -> Result<(LlmPipeline, Device), &'static str> {
-    let model = load_model()?;
-    if has_render_node(Path::new("/dev/dri"))
-        && let Ok(pipeline) = compile(model, Device::Gpu)
-    {
-        return Ok((pipeline, Device::Gpu));
-    }
-    compile(model, Device::CpuFallback)
-        .map(|pipeline| (pipeline, Device::CpuFallback))
-        .map_err(|_| "OpenVINO could not initialize the model on GPU or CPU.")
-}
-
-fn has_render_node(dri: &Path) -> bool {
-    dri.read_dir().is_ok_and(|entries| {
-        entries.flatten().any(|entry| {
-            let name = entry.file_name();
-            let Some(number) = name.as_encoded_bytes().strip_prefix(b"renderD") else {
-                return false;
-            };
-            !number.is_empty() && number.iter().all(u8::is_ascii_digit)
-        })
-    })
-}
-
-fn cpu_threads() -> usize {
-    let available = thread::available_parallelism().map_or(1, NonZeroUsize::get);
-    let preferred = std::env::var("LOCAL_TRANSLATE_CPU_THREADS").ok();
-    cpu_thread_limit(available, preferred.as_deref())
-}
-
-fn cpu_thread_limit(available: usize, preferred: Option<&str>) -> usize {
-    let limit = available.clamp(1, MAX_CPU_THREADS);
-    preferred
-        .and_then(|value| value.parse::<NonZeroUsize>().ok())
-        .map_or(limit, |value| value.get().min(limit))
-}
-
-fn compile(model: &str, device: Device) -> Result<LlmPipeline, SetupError> {
-    match device {
-        Device::Gpu => {
-            // Flatpak gives the application a private XDG cache that survives a restart.
-            if Path::new("/.flatpak-info").is_file()
-                && let Ok(root) = std::env::var("XDG_CACHE_HOME")
-                && Path::new(&root).is_absolute()
-                && let Some(cache) = Path::new(&root).join("hy-mt2-gpu").to_str()
-                && let Ok(pipeline) = LlmPipeline::with_properties(
-                    model,
-                    device.id(),
-                    &[("CACHE_DIR", cache), ("CACHE_MODE", "OPTIMIZE_SIZE")],
-                )
-            {
-                return Ok(pipeline);
-            }
-            LlmPipeline::new(model, device.id())
-        }
-        Device::CpuFallback => {
-            let threads = cpu_threads().to_string();
-            let properties = [
-                ("INFERENCE_NUM_THREADS", threads.as_str()),
-                ("NUM_STREAMS", "1"),
-                ("ATTENTION_BACKEND", "SDPA"),
-            ];
-            LlmPipeline::with_properties(model, device.id(), &properties)
-                .or_else(|_| LlmPipeline::with_properties(model, device.id(), &properties[..2]))
-        }
-    }
-}
-
-fn generation_config(pipeline: &LlmPipeline) -> Result<GenerationConfig, &'static str> {
-    let mut config = pipeline
-        .get_generation_config()
-        .map_err(|_| "The model configuration could not be read.")?;
-    config
-        .set_do_sample(false)
-        .and_then(|_| config.set_num_beams(1))
-        .and_then(|_| config.set_max_new_tokens(MAX_TOKENS))
-        .and_then(|_| config.validate())
-        .map_err(|_| "The model configuration is incompatible.")?;
-    Ok(config)
+fn load(source: Language, target: Language) -> Result<Engine, &'static str> {
+    Engine::start(source, target).map_err(|_| "The Firefox translation engine could not start.")
 }
 
 fn contains_new_marker(buffer: &str, previous_len: usize) -> bool {
@@ -453,15 +295,6 @@ fn contains_new_marker(buffer: &str, previous_len: usize) -> bool {
         let overlap = previous_len.saturating_sub(marker.len() - 1);
         buffer[buffer.floor_char_boundary(overlap)..].contains(marker)
     })
-}
-
-fn contains_marker_at_seam(prefix: &str, suffix: &str) -> bool {
-    !prefix.is_empty()
-        && MARKERS.iter().any(|marker| {
-            marker.char_indices().skip(1).any(|(split, _)| {
-                prefix.ends_with(&marker[..split]) && suffix.starts_with(&marker[split..])
-            })
-        })
 }
 
 fn source_segments(mut remaining: &str) -> impl Iterator<Item = (&str, &str)> {
@@ -497,9 +330,7 @@ fn source_segments(mut remaining: &str) -> impl Iterator<Item = (&str, &str)> {
 }
 
 fn translate_request(
-    pipeline: &mut LlmPipeline,
-    config: &GenerationConfig,
-    device: Device,
+    pipeline: &mut Engine,
     input: Input,
     job: &Arc<Job>,
     recent_results: &VecDeque<CachedTranslation>,
@@ -514,6 +345,9 @@ fn translate_request(
         if job.is_canceled() {
             return Err(State::Canceled);
         }
+        job.publish(State::Running {
+            partial: output.clone(),
+        });
         let previous_len = output.len();
         if let Some(previous) = translated_segments
             .iter()
@@ -536,11 +370,11 @@ fn translate_request(
             }
             output.push_str(text);
         } else {
-            let prompt = prompt(segment, input.source, input.target);
-            match generate(pipeline, config, device, &prompt, &output, job) {
-                State::Done { text, .. } => output.push_str(&text),
-                other => return Err(other),
+            let translated = pipeline.translate(segment, job)?;
+            if translated.len() > MAX_OUTPUT - previous_len {
+                return Err(OUTPUT_LIMIT);
             }
+            output.push_str(&translated);
         }
         // These ranges come from slices of the validated input and assembled output.
         let source_end = source_start + segment.len();
@@ -563,117 +397,9 @@ fn translate_request(
     }
     Ok(CachedTranslation {
         input,
-        device,
         text: output,
         segments: translated_segments,
     })
-}
-
-fn generate(
-    pipeline: &mut LlmPipeline,
-    config: &GenerationConfig,
-    device: Device,
-    prompt: &str,
-    prefix: &str,
-    job: &Arc<Job>,
-) -> State {
-    if job.is_canceled() {
-        return State::Canceled;
-    }
-    job.publish(State::Running {
-        device,
-        partial: prefix.to_owned(),
-    });
-    let stream_job = Arc::clone(job);
-    let mut buffer = String::new();
-    let mut visible_end = 0;
-    let mut last_refresh: Option<Instant> = None;
-    let mut malformed_stream = false;
-    let prefix = prefix.to_owned();
-    let limit = MAX_SEGMENT_OUTPUT.min(MAX_OUTPUT - prefix.len());
-    let invalid = Arc::new(AtomicBool::new(false));
-    let stream_invalid = Arc::clone(&invalid);
-    let streamer = Streamer::new(move |chunk| {
-        if stream_job.is_canceled() || stream_invalid.load(Ordering::Relaxed) {
-            return StreamingStatus::Cancel;
-        }
-        if chunk.len() > limit - buffer.len() {
-            stream_invalid.store(true, Ordering::Relaxed);
-            return StreamingStatus::Cancel;
-        }
-        let previous_len = buffer.len();
-        buffer.push_str(chunk);
-        if contains_new_marker(&buffer, previous_len) {
-            stream_invalid.store(true, Ordering::Relaxed);
-            return StreamingStatus::Cancel;
-        }
-        malformed_stream |= chunk.contains('\u{FFFD}');
-        if malformed_stream
-            || last_refresh.is_some_and(|refresh| refresh.elapsed() < STREAM_REFRESH_INTERVAL)
-        {
-            return StreamingStatus::Running;
-        }
-        // A control marker can straddle callback chunks. Hold back any possible prefix.
-        let end = buffer
-            .char_indices()
-            .rev()
-            .take(8)
-            .filter_map(|(index, ch)| {
-                (MARKER_STARTS.contains(&ch)
-                    && MARKERS
-                        .iter()
-                        .any(|marker| marker.starts_with(&buffer[index..])))
-                .then_some(index)
-            })
-            .min()
-            .unwrap_or(buffer.len());
-        if end != visible_end {
-            if contains_marker_at_seam(&prefix, &buffer[..end]) {
-                stream_invalid.store(true, Ordering::Relaxed);
-                return StreamingStatus::Cancel;
-            }
-            visible_end = end;
-            last_refresh = Some(Instant::now());
-            let mut partial = String::with_capacity(prefix.len() + end);
-            partial.push_str(&prefix);
-            partial.push_str(&buffer[..end]);
-            stream_job.publish(State::Running { device, partial });
-        }
-        StreamingStatus::Running
-    });
-
-    let result = pipeline.generate(prompt, Some(config), Some(&streamer));
-    if job.is_canceled() {
-        return State::Canceled;
-    }
-    if invalid.load(Ordering::Relaxed) {
-        return State::Failed("The model returned unexpected or oversized output.");
-    }
-    let Ok(result) = result else {
-        return State::Failed("The translation could not be generated.");
-    };
-    let Ok(tokens) = result
-        .get_perf_metrics()
-        .and_then(|metrics| metrics.get_num_generation_tokens())
-    else {
-        return State::Failed("The translation could not be verified.");
-    };
-    if tokens >= MAX_TOKENS {
-        return State::Failed("The translation reached its output limit. Try a shorter passage.");
-    }
-    match result.get_string() {
-        Ok(text) if text.contains('\u{FFFD}') => {
-            State::Failed("The model returned malformed text. Try rephrasing the source.")
-        }
-        Ok(text)
-            if !text.trim().is_empty()
-                && text.len() <= limit
-                && !MARKERS.iter().any(|marker| text.contains(marker)) =>
-        {
-            State::Done { device, text }
-        }
-        _ => State::Failed("The model did not return usable translation text."),
-    }
 }
 
 #[cfg(test)]
@@ -681,7 +407,7 @@ mod tests {
     use super::*;
     use std::cell::Cell;
 
-    use crate::languages::{DUTCH, ENGLISH, GERMAN, LANGUAGES};
+    use crate::languages::{DUTCH, ENGLISH, GERMAN};
 
     #[test]
     fn long_source_splits_at_text_boundaries_and_preserves_every_byte() {
@@ -724,22 +450,15 @@ mod tests {
                 let previous_len = buffer.len();
                 buffer.push_str(&marker[boundary..]);
                 assert!(contains_new_marker(&buffer, previous_len), "{marker}");
-                if boundary > 0 {
-                    assert!(contains_marker_at_seam(
-                        &buffer[..previous_len],
-                        &buffer[previous_len..]
-                    ));
-                }
             }
         }
         assert!(!contains_new_marker("日本語🙂abc", "日本語🙂a".len()));
     }
 
     #[test]
-    #[ignore = "requires the prepared Hy-MT2 model and OpenVINO libraries"]
+    #[ignore = "requires prepared Firefox models"]
     fn edited_passage_reuses_unchanged_sections() -> io::Result<()> {
-        let (mut pipeline, device) = load().map_err(io::Error::other)?;
-        let config = generation_config(&pipeline).map_err(io::Error::other)?;
+        let mut pipeline = load(DUTCH, ENGLISH).map_err(io::Error::other)?;
         let job = Arc::new(Job {
             canceled: AtomicBool::new(false),
             update: Mutex::new(None),
@@ -754,12 +473,10 @@ mod tests {
             target: ENGLISH,
         };
         let mut translate = |input, recent| {
-            translate_request(&mut pipeline, &config, device, input, &job, recent).map_err(
-                |state| match state {
-                    State::Failed(reason) => io::Error::other(reason),
-                    _ => io::Error::other("expected a finished translation"),
-                },
-            )
+            translate_request(&mut pipeline, input, &job, recent).map_err(|state| match state {
+                State::Failed(reason) => io::Error::other(reason),
+                _ => io::Error::other("expected a finished translation"),
+            })
         };
         let empty = VecDeque::new();
         let original = translate(input("Tot morgen."), &empty)?;
@@ -782,21 +499,11 @@ mod tests {
     }
 
     #[test]
-    fn cpu_thread_limit_respects_available_capacity_and_user_limit() {
-        assert_eq!(cpu_thread_limit(2, None), 2);
-        assert_eq!(cpu_thread_limit(12, None), 4);
-        assert_eq!(cpu_thread_limit(12, Some("2")), 2);
-        assert_eq!(cpu_thread_limit(2, Some("4")), 2);
-        assert_eq!(cpu_thread_limit(1, Some("0")), 1);
-        assert_eq!(cpu_thread_limit(12, Some("invalid")), 4);
-    }
-
-    #[test]
     fn request_queued_during_preparation_retries_after_a_load_error() -> io::Result<()> {
         let (preparing, started) = mpsc::channel();
         let (resume, loading) = mpsc::channel();
         let first = Cell::new(true);
-        let worker = Worker::with_loader(egui::Context::default(), move || {
+        let worker = Worker::with_loader(egui::Context::default(), move |_, _| {
             if first.replace(false) {
                 let _ = preparing.send(());
                 let _ = loading.recv_timeout(Duration::from_secs(5));
@@ -805,7 +512,7 @@ mod tests {
                 Err("Test request load failed.")
             }
         })?;
-        worker.prepare();
+        worker.prepare(DUTCH, ENGLISH);
         started
             .recv_timeout(Duration::from_secs(5))
             .map_err(io::Error::other)?;
@@ -825,7 +532,7 @@ mod tests {
         let (load_started, loading) = mpsc::channel();
         let (resume, resume_loading) = mpsc::channel();
         let first = Cell::new(true);
-        let worker = Worker::with_loader(egui::Context::default(), move || {
+        let worker = Worker::with_loader(egui::Context::default(), move |_, _| {
             if first.replace(false) {
                 let _ = load_started.send(());
                 let _ = resume_loading.recv_timeout(Duration::from_secs(5));
@@ -858,24 +565,10 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "requires the prepared Hy-MT2 model and OpenVINO libraries"]
+    #[ignore = "requires prepared Firefox models"]
     fn real_translation_and_cancellation() -> io::Result<()> {
-        let (loaded, ready) = mpsc::channel();
-        let worker = Worker::with_loader(egui::Context::default(), move || {
-            let start = Instant::now();
-            let result = load();
-            let _ = loaded.send((start.elapsed(), result.is_ok()));
-            result
-        })?;
-        worker.prepare();
-        let (load_time, success) = ready
-            .recv_timeout(Duration::from_secs(90))
-            .map_err(io::Error::other)?;
-        assert!(
-            success,
-            "the background model load must succeed before any request"
-        );
-        eprintln!("background_load_ms={}", load_time.as_millis());
+        let worker = Worker::launch(egui::Context::default())?;
+        worker.prepare(DUTCH, ENGLISH);
         let source = "The next train leaves at 14:35. Please bring two tickets.";
         let translate = |text, from, to| {
             let job = worker.start(text, from, to).map_err(io::Error::other)?;
@@ -901,11 +594,14 @@ mod tests {
             embedded.contains("Ananas") && embedded.split_whitespace().count() > 5,
             "{embedded}"
         );
-        let job = worker.start(
-            "The museum opens early on weekdays. Visitors can buy tickets at the entrance. The exhibition includes paintings, maps and photographs from several centuries. Take your time and read the descriptions near each object.",
-            ENGLISH,
-            GERMAN,
-        ).map_err(io::Error::other)?;
+        let job = worker
+            .start(
+                &"The museum opens early on weekdays. Visitors buy tickets at the entrance. "
+                    .repeat(100),
+                ENGLISH,
+                GERMAN,
+            )
+            .map_err(io::Error::other)?;
         assert!(matches!(wait(&job, true)?, State::Canceled));
         assert_eq!(translate(source, ENGLISH, GERMAN)?, initial);
         let dutch = translate("De volgende trein vertrekt om 14:35.", DUTCH, ENGLISH)?;
@@ -913,13 +609,6 @@ mod tests {
             dutch.contains("14:35") && dutch.to_ascii_lowercase().contains("train"),
             "{dutch}"
         );
-        let traditional = LANGUAGES
-            .iter()
-            .find(|language| language.code == "zh-Hant")
-            .copied()
-            .unwrap();
-        let chinese = translate("The train leaves tomorrow.", ENGLISH, traditional)?;
-        assert!(chinese.contains("火車"), "{chinese}");
         let paragraph_break = "\n".repeat(MAX_SEGMENT_BYTES);
         let train = "De trein vertrekt om 14:35.";
         let long = format!("{train}{paragraph_break}Tot morgen.{paragraph_break}{train}");
@@ -957,10 +646,6 @@ mod tests {
         eprintln!(
             "cached_after_language_switch_ms={:.1}",
             started.elapsed().as_secs_f64() * 1000.0
-        );
-        assert!(
-            ready.try_recv().is_err(),
-            "translation must reuse the prepared model"
         );
         Ok(())
     }
