@@ -5,10 +5,25 @@ use std::path::Path;
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
-use super::{Job, Language, MAX_SEGMENT_OUTPUT, State};
+use super::{Job, Language, MAX_SEGMENT_BYTES, MAX_SEGMENT_OUTPUT, State};
+use crate::languages::ENGLISH;
+
+#[derive(Clone, Copy, Eq, PartialEq)]
+pub struct Route {
+    pub source: Language,
+    pub target: Language,
+}
+
+impl Route {
+    fn covers(self, other: Self) -> bool {
+        self == other
+            || (self.source == other.source && other.target == ENGLISH)
+            || (self.target == other.target && other.source == ENGLISH)
+    }
+}
 
 pub struct Engine {
-    pair: (Language, Language),
+    loaded: Route,
     process: Child,
     socket: BufReader<UnixStream>,
 }
@@ -27,31 +42,64 @@ impl Engine {
             .env_remove("NODE_OPTIONS")
             .env_remove("NODE_PATH")
             .arg(root.join("translate.mjs"))
-            .args([source.code, target.code])
+            .args(["v2", source.code, target.code])
             .stdin(OwnedFd::from(child.try_clone()?))
             .stdout(OwnedFd::from(child))
             .stderr(Stdio::null())
             .spawn()?;
         Ok(Self {
-            pair: (source, target),
+            loaded: Route { source, target },
             process,
             socket: BufReader::new(parent),
         })
     }
 
-    pub fn matches(&self, source: Language, target: Language) -> bool {
-        self.pair == (source, target)
+    pub fn can_serve(&self, route: Route) -> bool {
+        // Keep at most one pivot route, including either of its direct legs.
+        self.loaded.covers(route) || route.covers(self.loaded)
     }
 
-    pub fn translate(&mut self, text: &str, job: &Job) -> Result<String, State> {
+    pub fn translate(&mut self, route: Route, text: &str, job: &Job) -> Result<String, State> {
+        if !self.can_serve(route) || text.len() > MAX_SEGMENT_BYTES {
+            return Err(State::Failed("Invalid translation request."));
+        }
+        let interrupt = self
+            .socket
+            .get_ref()
+            .try_clone()
+            .map_err(|_| State::Failed("Could not prepare translation cancellation."))?;
+        job.set_interrupt(Some(interrupt));
+        let result = self.exchange(route, text, job);
+        // Unregister before checking cancellation so a late Stop cannot shut down
+        // a socket that is already serving the next request.
+        job.set_interrupt(None);
+        if job.is_canceled() {
+            return Err(State::Canceled);
+        }
+        if result.is_ok() && route.covers(self.loaded) {
+            self.loaded = route;
+        }
+        result
+    }
+
+    fn exchange(&mut self, route: Route, text: &str, job: &Job) -> Result<String, State> {
         const FAILED: State =
             State::Failed("Firefox translation failed. Check the installed models.");
-        let stream = self.socket.get_mut();
-        stream.write_all(text.as_bytes()).map_err(|_| FAILED)?;
-        stream.write_all(&[0]).map_err(|_| FAILED)?;
+        if job.is_canceled() {
+            return Err(State::Canceled);
+        }
+        let mut frame = [0; 4 + MAX_SEGMENT_BYTES + 1];
+        frame[..2].copy_from_slice(route.source.code.as_bytes());
+        frame[2..4].copy_from_slice(route.target.code.as_bytes());
+        let end = 4 + text.len();
+        frame[4..end].copy_from_slice(text.as_bytes());
+        self.socket
+            .get_mut()
+            .write_all(&frame[..=end])
+            .map_err(|_| FAILED)?;
 
         let deadline = Instant::now() + Duration::from_secs(30);
-        let mut output = Vec::new();
+        let mut output = Vec::with_capacity(text.len() + 1);
         let mut reader = (&mut self.socket).take((MAX_SEGMENT_OUTPUT + 1) as u64);
         loop {
             if job.is_canceled() {

@@ -1,6 +1,8 @@
 use std::collections::VecDeque;
 use std::io;
+use std::net::Shutdown;
 use std::ops::Range;
+use std::os::unix::net::UnixStream;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, SyncSender, TrySendError};
 use std::sync::{Arc, Mutex};
@@ -11,7 +13,7 @@ use std::time::{Duration, Instant};
 use eframe::egui;
 mod firefox;
 use crate::languages::Language;
-use firefox::Engine;
+use firefox::{Engine, Route};
 
 mod benchmark;
 pub use benchmark::run as run_benchmark;
@@ -23,6 +25,7 @@ const MAX_OUTPUT: usize = 128 * 1024;
 const MAX_RECENT_RESULTS: usize = 4;
 const MARKERS: &[&str] = &["<｜", "<think", "</think", "<|", "[INST]", "[/INST]"];
 
+#[cfg_attr(test, derive(Debug))]
 pub enum State {
     Loading,
     Running { partial: String },
@@ -33,13 +36,37 @@ pub enum State {
 
 pub struct Job {
     canceled: AtomicBool,
+    interrupt: Mutex<Option<UnixStream>>,
     update: Mutex<Option<State>>,
     repaint: egui::Context,
 }
 
 impl Job {
+    fn new(repaint: egui::Context) -> Self {
+        Self {
+            canceled: AtomicBool::new(false),
+            interrupt: Mutex::new(None),
+            update: Mutex::new(None),
+            repaint,
+        }
+    }
+
     pub fn cancel(&self) {
         self.canceled.store(true, Ordering::Relaxed);
+        let interrupt = self
+            .interrupt
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        if let Some(socket) = interrupt.as_ref() {
+            let _ = socket.shutdown(Shutdown::Both);
+        }
+    }
+
+    fn set_interrupt(&self, socket: Option<UnixStream>) {
+        *self
+            .interrupt
+            .lock()
+            .unwrap_or_else(|error| error.into_inner()) = socket;
     }
 
     fn is_canceled(&self) -> bool {
@@ -93,6 +120,9 @@ struct CachedTranslation {
 
 impl CachedTranslation {
     fn lookup_segment(&self, source: &str) -> Option<&str> {
+        if self.segments.is_empty() && self.input.text == source {
+            return Some(&self.text);
+        }
         self.segments.iter().find_map(|segment| {
             if self.input.text.get(segment.source.clone()) == Some(source) {
                 self.text.get(segment.output.clone())
@@ -135,71 +165,81 @@ impl Worker {
         let thread = thread::Builder::new()
             .name("firefox".into())
             .spawn(move || {
-                let mut pipeline = None;
+                let mut pipeline: Option<Engine> = None;
                 let mut recent_results: VecDeque<CachedTranslation> = VecDeque::new();
                 while let Ok(wake) = receiver.recv() {
                     let request = inbox
                         .lock()
                         .unwrap_or_else(|error| error.into_inner())
                         .take();
-                    if let Some(Request { input, job }) = &request {
-                        if job.is_canceled() {
-                            job.publish(State::Canceled);
-                            continue;
-                        }
-                        if let Some(position) = recent_results
-                            .iter()
-                            .position(|result| &result.input == input)
-                            && let Some(result) = recent_results.remove(position)
+                    let Some(Request { input, job }) = request else {
+                        if let Wake::Prepare(source, target) = wake
+                            && pipeline
+                                .as_ref()
+                                .is_none_or(|engine| !engine.can_serve(Route { source, target }))
                         {
-                            job.finish(State::Done {
-                                text: result.text.clone(),
-                            });
-                            recent_results.push_front(result);
-                            continue;
+                            drop(pipeline.take());
+                            pipeline = load(source, target).ok();
                         }
-                    }
-                    let (source, target) = match (&request, wake) {
-                        (Some(request), _) => (request.input.source, request.input.target),
-                        (None, Wake::Prepare(source, target)) => (source, target),
-                        (None, Wake::Translate) => continue,
+                        continue;
                     };
-                    if pipeline
-                        .as_ref()
-                        .is_none_or(|engine: &Engine| !engine.matches(source, target))
-                    {
-                        pipeline = None;
-                        if let Some(request) = &request {
-                            request.job.publish(State::Loading);
-                        }
-                        match load(source, target) {
-                            Ok(engine) => pipeline = Some(engine),
-                            Err(message) => {
-                                if let Some(request) = request {
-                                    request.job.finish(State::Failed(message));
-                                }
-                                continue;
-                            }
-                        }
+                    if job.is_canceled() {
+                        job.publish(State::Canceled);
+                        continue;
                     }
-                    if let (Some(engine), Some(Request { input, job })) = (&mut pipeline, request) {
-                        match translate_request(engine, input, &job, &recent_results) {
-                            Ok(result) if !job.is_canceled() => {
-                                let state = State::Done {
-                                    text: result.text.clone(),
-                                };
-                                if recent_results.len() == MAX_RECENT_RESULTS {
-                                    recent_results.pop_back();
+                    if let Some(position) = recent_results
+                        .iter()
+                        .position(|result| result.input == input)
+                        && let Some(result) = recent_results.remove(position)
+                    {
+                        job.finish(State::Done {
+                            text: result.text.clone(),
+                        });
+                        recent_results.push_front(result);
+                        continue;
+                    }
+
+                    // A passage assembled entirely from recent segments needs no engine.
+                    let route = Route {
+                        source: input.source,
+                        target: input.target,
+                    };
+                    let result =
+                        translate_request(input, &job, &recent_results, |segment, partial| {
+                            let engine = match &mut pipeline {
+                                Some(engine) if engine.can_serve(route) => engine,
+                                slot => {
+                                    job.publish(State::Loading);
+                                    drop(slot.take());
+                                    if job.is_canceled() {
+                                        return Err(State::Canceled);
+                                    }
+                                    slot.insert(
+                                        load(route.source, route.target).map_err(State::Failed)?,
+                                    )
                                 }
-                                recent_results.push_front(result);
-                                job.finish(state);
+                            };
+                            job.publish(State::Running {
+                                partial: partial.to_owned(),
+                            });
+                            engine.translate(route, segment, &job)
+                        });
+                    match result {
+                        Ok(result) if !job.is_canceled() => {
+                            let state = State::Done {
+                                text: result.text.clone(),
+                            };
+                            if recent_results.len() == MAX_RECENT_RESULTS {
+                                recent_results.pop_back();
                             }
-                            Ok(_) => job.finish(State::Canceled),
-                            Err(state) => {
-                                // A canceled or failed exchange may leave an unread reply.
-                                pipeline = None;
-                                job.finish(state);
-                            }
+                            recent_results.push_front(result);
+                            job.finish(state);
+                        }
+                        Ok(_) => job.finish(State::Canceled),
+                        Err(state) => {
+                            // A canceled or failed exchange may leave an unread reply.
+                            pipeline = None;
+                            job.finish(state);
                         }
                     }
                 }
@@ -236,11 +276,7 @@ impl Worker {
         if text.contains('\0') || MARKERS.iter().any(|marker| text.contains(marker)) {
             return Err("The source contains reserved model characters.");
         }
-        let job = Arc::new(Job {
-            canceled: AtomicBool::new(false),
-            update: Mutex::new(None),
-            repaint: self.repaint.clone(),
-        });
+        let job = Arc::new(Job::new(self.repaint.clone()));
         let mut pending = self
             .pending
             .lock()
@@ -330,10 +366,10 @@ fn source_segments(mut remaining: &str) -> impl Iterator<Item = (&str, &str)> {
 }
 
 fn translate_request(
-    pipeline: &mut Engine,
     input: Input,
-    job: &Arc<Job>,
+    job: &Job,
     recent_results: &VecDeque<CachedTranslation>,
+    mut translate: impl FnMut(&str, &str) -> Result<String, State>,
 ) -> Result<CachedTranslation, State> {
     const OUTPUT_LIMIT: State =
         State::Failed("The translation reached its output limit. Try a shorter passage.");
@@ -345,9 +381,6 @@ fn translate_request(
         if job.is_canceled() {
             return Err(State::Canceled);
         }
-        job.publish(State::Running {
-            partial: output.clone(),
-        });
         let previous_len = output.len();
         if let Some(previous) = translated_segments
             .iter()
@@ -357,24 +390,27 @@ fn translate_request(
                 return Err(OUTPUT_LIMIT);
             }
             output.extend_from_within(previous.output.clone());
-        } else if multi_segment
-            && let Some(text) = recent_results
-                .iter()
-                .filter(|result| {
-                    result.input.source == input.source && result.input.target == input.target
-                })
-                .find_map(|result| result.lookup_segment(segment))
+        } else if let Some(text) = recent_results
+            .iter()
+            .filter(|result| {
+                result.input.source == input.source && result.input.target == input.target
+            })
+            .find_map(|result| result.lookup_segment(segment))
         {
             if text.len() > MAX_OUTPUT - previous_len {
                 return Err(OUTPUT_LIMIT);
             }
             output.push_str(text);
         } else {
-            let translated = pipeline.translate(segment, job)?;
+            let translated = translate(segment, &output)?;
             if translated.len() > MAX_OUTPUT - previous_len {
                 return Err(OUTPUT_LIMIT);
             }
-            output.push_str(&translated);
+            if output.is_empty() {
+                output = translated;
+            } else {
+                output.push_str(&translated);
+            }
         }
         // These ranges come from slices of the validated input and assembled output.
         let source_end = source_start + segment.len();
@@ -459,11 +495,7 @@ mod tests {
     #[ignore = "requires prepared Firefox models"]
     fn edited_passage_reuses_unchanged_sections() -> io::Result<()> {
         let mut pipeline = load(DUTCH, ENGLISH).map_err(io::Error::other)?;
-        let job = Arc::new(Job {
-            canceled: AtomicBool::new(false),
-            update: Mutex::new(None),
-            repaint: egui::Context::default(),
-        });
+        let job = Job::new(egui::Context::default());
         let paragraph_break = "\n".repeat(MAX_SEGMENT_BYTES);
         let input = |middle: &str| Input {
             text: format!(
@@ -473,7 +505,17 @@ mod tests {
             target: ENGLISH,
         };
         let mut translate = |input, recent| {
-            translate_request(&mut pipeline, input, &job, recent).map_err(|state| match state {
+            translate_request(input, &job, recent, |segment, _| {
+                pipeline.translate(
+                    Route {
+                        source: DUTCH,
+                        target: ENGLISH,
+                    },
+                    segment,
+                    &job,
+                )
+            })
+            .map_err(|state| match state {
                 State::Failed(reason) => io::Error::other(reason),
                 _ => io::Error::other("expected a finished translation"),
             })
@@ -495,6 +537,106 @@ mod tests {
             full_duration.as_millis(),
             reuse_duration.as_millis()
         );
+        Ok(())
+    }
+
+    #[test]
+    fn standalone_and_embedded_segments_share_only_exact_pair_hits() -> Result<(), State> {
+        let job = Job::new(Default::default());
+        let input = |text: &str, target| Input {
+            text: text.to_owned(),
+            source: DUTCH,
+            target,
+        };
+        let first = "Tot morgen!";
+        let last = "Wat kost het?";
+        let gap = "\n".repeat(MAX_SEGMENT_BYTES);
+        let passage = format!("{first}{gap}{last}");
+        let single = translate_request(input(first, ENGLISH), &job, &VecDeque::new(), |_, _| {
+            Ok("See you tomorrow!".to_owned())
+        })?;
+        let mut recent = VecDeque::from([single]);
+        let combined =
+            translate_request(input(&passage, ENGLISH), &job, &recent, |text, partial| {
+                assert_eq!(text, last);
+                assert_eq!(partial, format!("See you tomorrow!{gap}"));
+                Ok("How much is it?".to_owned())
+            })?;
+        assert_eq!(
+            combined.text,
+            format!("See you tomorrow!{gap}How much is it?")
+        );
+        recent.push_front(combined);
+        let extracted = translate_request(input(last, ENGLISH), &job, &recent, |_, _| {
+            panic!("a previously translated segment should not invoke the engine")
+        })?;
+        assert_eq!(extracted.text, "How much is it?");
+        for changed in [input(last, GERMAN), input("Wat kost het!", ENGLISH)] {
+            let result =
+                translate_request(changed, &job, &recent, |_, _| Err(State::Failed("miss")));
+            assert!(matches!(result, Err(State::Failed("miss"))));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn cancellation_interrupts_only_the_registered_socket() -> io::Result<()> {
+        let (mut peer, mut socket) = UnixStream::pair()?;
+        peer.set_read_timeout(Some(Duration::from_secs(1)))?;
+        let completed = Job::new(Default::default());
+        completed.set_interrupt(Some(socket.try_clone()?));
+        completed.set_interrupt(None);
+        completed.cancel();
+        let current = Job::new(Default::default());
+        current.set_interrupt(Some(socket.try_clone()?));
+        io::Write::write_all(&mut peer, b"x")?;
+        io::Read::read_exact(&mut socket, &mut [0])?;
+        current.cancel();
+        assert_eq!(io::Read::read(&mut peer, &mut [0])?, 0);
+        Ok(())
+    }
+
+    #[test]
+    #[ignore = "requires prepared Firefox models"]
+    fn shared_route_matches_fresh_workers() -> io::Result<()> {
+        let direct = Route {
+            source: DUTCH,
+            target: ENGLISH,
+        };
+        let pivot = Route {
+            source: DUTCH,
+            target: GERMAN,
+        };
+        let second = Route {
+            source: ENGLISH,
+            target: GERMAN,
+        };
+        let reverse = Route {
+            source: GERMAN,
+            target: ENGLISH,
+        };
+        let translate = |engine: &mut Engine, route, text: &str| {
+            engine
+                .translate(route, text, &Job::new(Default::default()))
+                .map_err(|_| io::Error::other("translation failed"))
+        };
+        let dutch = "De trein vertrekt om 14:35.\n\nHoeveel kost het? € 12,50!";
+        let english = "The museum opens at 10:00.\n\nSee you there!";
+        let fresh = |route: Route, text| {
+            let mut engine = Engine::start(route.source, route.target)?;
+            translate(&mut engine, route, text)
+        };
+        let expected = fresh(pivot, dutch)?;
+        let expected_second = fresh(second, english)?;
+        let mut engine = Engine::start(DUTCH, ENGLISH)?;
+        let initial = translate(&mut engine, direct, dutch)?;
+        assert!(engine.can_serve(pivot));
+        assert_eq!(translate(&mut engine, pivot, dutch)?, expected);
+        assert!(engine.can_serve(second));
+        assert_eq!(translate(&mut engine, second, english)?, expected_second);
+        assert_eq!(translate(&mut engine, direct, dutch)?, initial);
+        assert_eq!(translate(&mut engine, pivot, dutch)?, expected);
+        assert!(!engine.can_serve(reverse));
         Ok(())
     }
 

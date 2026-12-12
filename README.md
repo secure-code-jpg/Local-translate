@@ -2,11 +2,11 @@
 
 plain translate is an offline Linux translation and English dictionary project. The desktop foundation provides a Wayland window, Translator and Dictionary tabs, and searchable language controls. The Dictionary tab reads Open English WordNet 2025 offline. The Translator tab uses Firefox translation models on the CPU.
 
-Translator opens with Dutch → English selected and accepts up to 20,000 UTF-8 bytes per request. The selected models start loading in the background when you type or paste source text and stay loaded for the current language pair. Translation starts when you choose Translate. Long passages are split at nearby paragraph, sentence, or word boundaries where possible and translated in order.
+Translator opens with Dutch → English selected and accepts up to 20,000 UTF-8 bytes per request. The first time you type or paste source text, the app starts loading the selected models in the background. Translation starts when you choose Translate. Long passages are split at nearby paragraph, sentence, or word boundaries where possible and translated in order.
 
 Select **Stop** or press **Esc** during a translation to keep the output shown so far and return to the editor. The app keeps four recent translations in memory. When you edit a long passage, it can reuse translations for identical sections with the same language pair.
 
-The app supports 31 languages. It uses a direct model for English in either direction and translates other pairs through English. Progress appears as sections finish.
+The app supports 31 languages. It uses a direct model for English in either direction and translates other pairs through English. Progress appears as sections finish. The worker keeps at most two models loaded. For example, after Dutch → German, it can also translate Dutch → English and English → German without starting a new worker.
 
 ## Build on x86-64 Linux
 
@@ -20,8 +20,9 @@ cargo run --locked -- --benchmark cpu
 cargo run --locked
 ~~~
 
-The preparation scripts fetch and verify pinned resources. Rerun the Firefox script after updates to refresh the helper and resume any missing model files.
+The preparation scripts fetch and verify pinned resources. After updating a source checkout, rerun `tools/prepare-firefox.sh` to refresh the helper for the current socket protocol and resume any missing model files.
 
+- [Translation performance and benchmarks](docs/translation-execution.md)
 - [Build the Flatpak](flatpak/README.md)
 - [Firefox model files and SHA-256 hashes](tools/firefox-models.lock)
 - [Dictionary format](docs/dictionary-format.md)
