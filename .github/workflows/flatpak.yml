@@ -1,0 +1,43 @@
+name: Flatpak
+
+on:
+    workflow_dispatch:
+
+permissions:
+    contents: read
+
+jobs:
+    bundle:
+        runs-on: ubuntu-24.04
+        timeout-minutes: 60
+        steps:
+            - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+              with:
+                  persist-credentials: false
+            - name: Install Flatpak build tools and runtime
+              run: |
+                  sudo apt-get update
+                  sudo apt-get install -y flatpak flatpak-builder
+                  flatpak remote-add --user flathub https://flathub.org/repo/flathub.flatpakrepo
+                  flatpak install --user -y --no-related flathub org.freedesktop.Platform//26.08 org.freedesktop.Sdk//26.08
+            - name: Prepare verified offline resources
+              run: |
+                  tools/prepare-wordnet.sh
+                  tools/prepare-firefox.sh
+            - name: Build and stage the release
+              run: |
+                  cargo build --release --locked
+                  flatpak/stage.sh
+            - name: Package plain translate
+              working-directory: flatpak
+              run: |
+                  flatpak-builder --user --disable-download --repo=repo build org.localtranslate.LocalTranslate.json
+                  flatpak build-update-repo repo
+                  flatpak build-bundle --arch=x86_64 repo Plain-Translate-x86_64.flatpak org.localtranslate.LocalTranslate master
+            - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+              with:
+                  name: Plain-Translate-x86_64
+                  path: flatpak/Plain-Translate-x86_64.flatpak
+                  if-no-files-found: error
+                  compression-level: 0
+                  retention-days: 7
