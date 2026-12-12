@@ -165,3 +165,94 @@ fn layout() {
     }
     thread::sleep(Duration::from_millis(100));
 }
+
+#[test]
+#[ignore = "long-running memory stress test, run separately with tools/memory.py"]
+fn memory_stress() -> io::Result<()> {
+    use crate::ui::{Dictionary, Translator};
+    use eframe::egui;
+
+    let context = egui::Context::default();
+    let mut dictionary = Dictionary::default();
+    let mut translator = Translator::default();
+    let worker = Worker::launch(context.clone())?;
+    let checkpoint = |phase: &str| {
+        println!("memory {phase}");
+        thread::sleep(Duration::from_millis(180));
+    };
+    checkpoint("empty");
+    for number in 1..=100 {
+        request(
+            &worker,
+            ENGLISH,
+            "sentence",
+            &format!("Dit is trein {number}."),
+        )?;
+        if number % 20 == 0 {
+            checkpoint("sentences");
+        }
+    }
+
+    for number in 1..=50 {
+        let target = if number % 2 == 1 { GERMAN } else { ENGLISH };
+        request(
+            &worker,
+            target,
+            "change",
+            &format!("Dit is spoor {number}."),
+        )?;
+        if number % 10 == 0 {
+            checkpoint("switches");
+        }
+    }
+
+    for number in 1..=50 {
+        for show_dictionary in [true, false] {
+            let frame = context.run_ui(egui::RawInput::default(), |ui| {
+                if show_dictionary {
+                    dictionary.show(ui);
+                } else {
+                    translator.show(ui);
+                }
+            });
+            frame.drop_without_applying_deltas();
+            thread::sleep(Duration::from_millis(10));
+        }
+        if number % 10 == 0 {
+            checkpoint("tabs");
+        }
+    }
+    assert!(dictionary.is_ready());
+    for first in [1000, 2000, 3000] {
+        let full = passage(400, first);
+        assert_eq!(full.len(), MAX_INPUT);
+        request(&worker, ENGLISH, "maximum", &full)?;
+        checkpoint("maximum");
+    }
+
+    for number in 1..=50 {
+        // A short first segment gives a progress update during the next long segment.
+        let text = format!(
+            "Trein {number} vertrekt.{}{}",
+            "\n".repeat(2048),
+            passage(100, 5000)
+        );
+        request(&worker, ENGLISH, "cancel", &text)?;
+        if number % 10 == 0 {
+            checkpoint("canceled");
+        }
+    }
+
+    let source = "De volgende trein vertrekt om 14:35.";
+    let original = request(&worker, GERMAN, "recover", source)?;
+    checkpoint("recovered");
+    thread::sleep(Duration::from_secs(63));
+    checkpoint("idle");
+    assert_eq!(request(&worker, GERMAN, "repeat", source)?, original);
+    checkpoint("cached");
+    request(&worker, ENGLISH, "restart", "Waar is het station?")?;
+    checkpoint("restarted");
+    drop(worker);
+    checkpoint("shutdown");
+    Ok(())
+}

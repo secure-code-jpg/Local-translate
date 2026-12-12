@@ -1,5 +1,6 @@
 import {readFile} from 'node:fs/promises';
-import {TranslatorBacking} from './bergamot/translator.js';
+import {Worker} from 'node:worker_threads';
+import {once} from 'node:events';
 
 function route(source, target) {
     if (!/^[a-z]{2}$/.test(source) || !/^[a-z]{2}$/.test(target) || source === target) {
@@ -13,11 +14,17 @@ function route(source, target) {
 async function read_model(pair) {
     const root = new URL(`./${pair.from}-${pair.to}/`, import.meta.url);
     async function bytes(name) {
-        const data = await readFile(new URL(name, root));
-        if (data.byteOffset === 0 && data.byteLength === data.buffer.byteLength) {
-            return data.buffer;
-        }
-        return data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength);
+        // A dedicated backing store can move to the worker without copying a buffer pool.
+        const data = await readFile(new URL(name, root), {
+            buffer(size) {
+                if (!Number.isSafeInteger(size) || size <= 0 || size > 128 * 1024 * 1024) {
+                    throw new Error('Invalid model file size');
+                }
+                return new Uint8Array(size);
+            },
+        });
+        if (data.byteLength !== data.buffer.byteLength) throw new Error('Incomplete model file');
+        return data.buffer;
     }
     async function vocabularies() {
         try {
@@ -33,30 +40,40 @@ async function read_model(pair) {
     return {model, shortlist, vocabs};
 }
 
-async function start_worker(pair) {
-    const backing = new TranslatorBacking({cacheSize: 0, registryUrl: 'data:application/json,{}'});
-    const [instance, buffers] = await Promise.all([backing.loadWorker(), read_model(pair)]);
-    await instance.exports.loadTranslationModel(pair, buffers);
-    return instance;
-}
-
 async function run() {
     // Older helpers reject v2 as a language, so a stale installation fails closed.
     const [version, source, target] = process.argv.slice(2);
     if (version !== 'v2') throw new Error('Invalid protocol version');
     let models = route(source, target);
     let current = source + target;
-    const {worker, exports: engine} = await start_worker(models[0]);
-    const loaded = new Set([models[0].from + models[0].to]);
+    const worker = new Worker(new URL('./bergamot/worker/translator-worker.js', import.meta.url));
+    const unexpected_exit = () => process.exit(1);
+    worker.once('exit', unexpected_exit);
+
+    // Bergamot 0.4.9's generic proxy clones every argument. Use the same worker
+    // messages with a transfer list. Only one call is outstanding at a time.
+    let serial = 0;
+    async function call(name, args, transfers = []) {
+        const id = ++serial;
+        worker.postMessage({id, name, args}, transfers);
+        const [reply] = await once(worker, 'message');
+        if (reply.id !== id || reply.error) throw new Error('Bergamot worker failed');
+        return reply.result;
+    }
+
+    const loaded = new Set();
+    const ready = call('initialize', [{cacheSize: 0}]);
     async function ensure_model(pair) {
         const key = pair.from + pair.to;
         if (loaded.has(key)) return;
         if (loaded.size === 2) throw new Error('Too many models');
-        await engine.loadTranslationModel(pair, await read_model(pair));
+        const [buffers] = await Promise.all([read_model(pair), ready]);
+        const transfers = [buffers.model, buffers.shortlist, ...buffers.vocabs];
+        await call('loadTranslationModel', [pair, buffers], transfers);
         loaded.add(key);
     }
     try {
-        if (models.length === 2) await ensure_model(models[1]);
+        for (const pair of models) await ensure_model(pair);
 
         // One request at a time: four ASCII language bytes, UTF-8 text, NUL.
         let frame = '';
@@ -74,7 +91,7 @@ async function run() {
                 current = key;
             }
             const texts = [{text, html: false, qualityScores: false}];
-            const [result] = await engine.translate({models, texts});
+            const [result] = await call('translate', [{models, texts}]);
             const output = result.target.text;
             if (output.includes('\0') || Buffer.byteLength(output) > 32768) {
                 throw new Error('Invalid translation');
@@ -83,7 +100,8 @@ async function run() {
             frame = '';
         }
     } finally {
-        worker.terminate();
+        worker.off('exit', unexpected_exit);
+        await worker.terminate();
     }
 }
 

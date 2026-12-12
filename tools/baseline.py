@@ -43,6 +43,7 @@ def snapshot(pid):
             processes.append(stat.parent)
     totals = dict(ticks=0, rss=0, pss=0, read_bytes=0, rchar=0)
     totals["processes"] = len(processes)
+    totals["child_pid"] = int(processes[1].name) if len(processes) == 2 else None
     for process in processes:
         fields = (process / "stat").read_text().rsplit(")", 1)[1].split()
         totals["ticks"] += int(fields[11]) + int(fields[12])

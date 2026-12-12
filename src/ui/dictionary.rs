@@ -23,6 +23,11 @@ pub struct Dictionary {
 }
 
 impl Dictionary {
+    #[cfg(test)]
+    pub(crate) fn is_ready(&self) -> bool {
+        matches!(self.data, Data::Ready(_))
+    }
+
     pub fn show(&mut self, ui: &mut egui::Ui) {
         self.load(ui.ctx());
         let label = ui.label("Search English");

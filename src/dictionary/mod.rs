@@ -222,7 +222,7 @@ fn key(query: &str) -> String {
 
 struct Part {
     index: String,
-    rows: Vec<usize>,
+    rows: Box<[u32]>,
     data: String,
     exceptions: BTreeMap<String, Vec<String>>,
 }
@@ -249,7 +249,7 @@ impl Part {
                     }
                 }
                 previous = lemma;
-                rows.push(offset);
+                rows.push(u32::try_from(offset).map_err(|_| invalid("index offset too large"))?);
             }
             offset += line.len();
         }
@@ -270,15 +270,15 @@ impl Part {
         }
         Ok(Self {
             index,
-            rows,
+            rows: rows.into_boxed_slice(),
             data,
             exceptions,
         })
     }
 
-    fn lemma(&self, offset: usize) -> &str {
+    fn lemma(&self, offset: u32) -> &str {
         // Offsets on this list come from the validated index.
-        self.index[offset..]
+        self.index[offset as usize..]
             .split_ascii_whitespace()
             .next()
             .unwrap_or_default()
@@ -288,7 +288,7 @@ impl Part {
         self.rows
             .binary_search_by(|&offset| self.lemma(offset).cmp(query))
             .ok()
-            .map(|index| self.rows[index])
+            .map(|index| self.rows[index] as usize)
     }
 
     fn index_line(&self, offset: usize) -> io::Result<&str> {
@@ -443,7 +443,7 @@ mod tests {
         assert!(index_entry("word n 1 0 1 0 00000001", Pos::Verb).is_err());
         let part = Part {
             index: String::new(),
-            rows: vec![],
+            rows: Box::default(),
             data: "00000000 00 a 01 happy 0 001 ! 00001000 a 0201 | definition".into(),
             exceptions: BTreeMap::new(),
         };

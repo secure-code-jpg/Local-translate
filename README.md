@@ -6,7 +6,7 @@ Translator opens with Dutch → English selected and accepts up to 20,000 UTF-8 
 
 Select **Stop** or press **Esc** during a translation to keep the output shown so far and return to the editor. The app keeps four recent translations in memory. When you edit a long passage, it can reuse translations for identical sections with the same language pair.
 
-The app supports 31 languages. It uses a direct model for English in either direction and translates other pairs through English. Progress appears as sections finish. The worker keeps at most two models loaded. For example, after Dutch → German, it can also translate Dutch → English and English → German without starting a new worker.
+The app supports 31 languages. It uses a direct model for English in either direction and translates other pairs through English. Progress appears as sections finish. The worker keeps at most two models loaded. For example, after Dutch → German, it can also translate Dutch → English and English → German without starting a new worker. After 60 seconds without a request, the app releases the model helper. Recent results stay available. The next uncached translation reloads the required models.
 
 ## Build on x86-64 Linux
 
@@ -15,13 +15,14 @@ Use Rust 1.96 or newer. The desktop uses Wayland and Vulkan for rendering. Trans
 ~~~sh
 tools/prepare-wordnet.sh
 tools/prepare-firefox.sh
-cargo test --locked -- --include-ignored
+cargo test --locked --release -- --include-ignored --skip translation::benchmark::baseline --test-threads=1
 cargo run --locked -- --benchmark cpu
 cargo run --locked
 ~~~
 
 The preparation scripts fetch and verify pinned resources. After updating a source checkout, rerun `tools/prepare-firefox.sh` to refresh the helper for the current socket protocol and resume any missing model files.
 
+- [Model memory and stress testing](docs/model-memory.md)
 - [Translation performance and benchmarks](docs/translation-execution.md)
 - [Build the Flatpak](flatpak/README.md)
 - [Firefox model files and SHA-256 hashes](tools/firefox-models.lock)

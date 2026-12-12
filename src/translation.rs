@@ -7,8 +7,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, SyncSender, TrySendError};
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
+use std::time::Duration;
 #[cfg(test)]
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use eframe::egui;
 mod firefox;
@@ -23,6 +24,7 @@ const MAX_SEGMENT_BYTES: usize = 2048;
 const MAX_SEGMENT_OUTPUT: usize = 32 * 1024;
 const MAX_OUTPUT: usize = 128 * 1024;
 const MAX_RECENT_RESULTS: usize = 4;
+const MODEL_IDLE_TIMEOUT: Duration = Duration::from_secs(60);
 const MARKERS: &[&str] = &["<｜", "<think", "</think", "<|", "[INST]", "[/INST]"];
 
 #[cfg_attr(test, derive(Debug))]
@@ -167,7 +169,7 @@ impl Worker {
             .spawn(move || {
                 let mut pipeline: Option<Engine> = None;
                 let mut recent_results: VecDeque<CachedTranslation> = VecDeque::new();
-                while let Ok(wake) = receiver.recv() {
+                while let Some(wake) = next_wake(&receiver, &mut pipeline) {
                     let request = inbox
                         .lock()
                         .unwrap_or_else(|error| error.into_inner())
@@ -320,6 +322,18 @@ impl Drop for Worker {
             let _ = thread.join();
         }
     }
+}
+
+fn next_wake(receiver: &mpsc::Receiver<Wake>, pipeline: &mut Option<Engine>) -> Option<Wake> {
+    if pipeline.is_some() {
+        match receiver.recv_timeout(MODEL_IDLE_TIMEOUT) {
+            Ok(wake) => return Some(wake),
+            Err(mpsc::RecvTimeoutError::Disconnected) => return None,
+            // Dropping the helper releases the Wasm heap but keeps the Rust history.
+            Err(mpsc::RecvTimeoutError::Timeout) => *pipeline = None,
+        }
+    }
+    receiver.recv().ok()
 }
 
 fn load(source: Language, target: Language) -> Result<Engine, &'static str> {
