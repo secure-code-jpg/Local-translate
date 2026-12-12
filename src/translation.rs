@@ -275,14 +275,14 @@ impl Worker {
         source: Language,
         target: Language,
     ) -> Result<Arc<Job>, &'static str> {
-        let trimmed = text.trim();
-        if trimmed.is_empty() || source == target {
-            return Err("Enter text and choose two different languages.");
-        }
         if text.len() > MAX_INPUT {
             return Err(
                 "The source exceeds the 20,000-byte limit. Split it into smaller passages.",
             );
+        }
+        let trimmed = text.trim();
+        if trimmed.is_empty() || source == target {
+            return Err("Enter text and choose two different languages.");
         }
         if text.contains('\0') || MARKERS.iter().any(|marker| text.contains(marker)) {
             return Err("The source contains reserved model characters.");

@@ -1,9 +1,22 @@
-use std::collections::{BTreeMap, BTreeSet};
+#[cfg(test)]
+mod benchmark;
+
+use std::borrow::Cow;
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fs::File;
-use std::io::{self, Read};
+use std::io::{self, BufRead, BufReader, Read};
+use std::os::unix::fs::FileExt;
 use std::path::Path;
 
 const MAX_FILE_BYTES: u64 = 32 * 1024 * 1024;
+const MAX_RECORD_BYTES: usize = 64 * 1024;
+const MAX_LOOKUP_BYTES: usize = 512 * 1024;
+const MAX_CACHED_QUERIES: usize = 16;
+const MAX_SUGGESTIONS: usize = 8;
+const MAX_EXCEPTION_LINES: usize = 8192;
+const MAX_BASE_FORMS: usize = 16;
+const MAX_SENSES: usize = 256;
+const MAX_ROWS: usize = 200_000;
 pub const MAX_QUERY_BYTES: usize = 512;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -64,17 +77,24 @@ impl Pos {
     }
 }
 
-pub struct Meaning<'a> {
-    pub lemma: &'a str,
+pub struct Meaning {
+    pub lemma: String,
     pub pos: Pos,
-    pub definition: &'a str,
-    pub examples: Vec<&'a str>,
-    pub synonyms: Vec<&'a str>,
-    pub antonyms: Vec<&'a str>,
+    pub definition: String,
+    pub examples: Vec<String>,
+    pub synonyms: Vec<String>,
+    pub antonyms: Vec<String>,
+}
+
+struct Entry {
+    query: String,
+    meanings: Vec<Meaning>,
+    record_bytes: usize,
 }
 
 pub struct WordNet {
     parts: [Part; 4],
+    recent: VecDeque<Entry>,
 }
 
 impl WordNet {
@@ -82,6 +102,7 @@ impl WordNet {
         let [noun, verb, adj, adv] = Pos::ALL.map(|pos| Part::open(path, pos));
         Ok(Self {
             parts: [noun?, verb?, adj?, adv?],
+            recent: VecDeque::new(),
         })
     }
 
@@ -94,69 +115,141 @@ impl WordNet {
         Self::open(Path::new(path))
     }
 
-    pub fn suggest(&self, query: &str, limit: usize) -> Vec<&str> {
+    pub fn search(&mut self, query: &str) -> (Vec<String>, io::Result<&[Meaning]>) {
         let query = key(query);
+        let suggestions = self
+            .prefix(&query, MAX_SUGGESTIONS)
+            .into_iter()
+            .map(|word| word.replace('_', " "))
+            .collect();
+        (suggestions, self.lookup_key(query))
+    }
+
+    #[cfg(test)]
+    pub fn suggest(&self, query: &str, limit: usize) -> Vec<&str> {
+        self.prefix(&key(query), limit.min(MAX_SUGGESTIONS))
+    }
+
+    fn prefix(&self, query: &str, limit: usize) -> Vec<&str> {
         if query.is_empty() || limit == 0 {
             return Vec::new();
         }
-        let mut words = BTreeSet::new();
+        let mut words = Vec::with_capacity(limit);
         for part in &self.parts {
-            let start = part
-                .rows
-                .partition_point(|&offset| part.lemma(offset) < query.as_str());
-            words.extend(
-                part.rows[start..]
-                    .iter()
-                    .map(|&offset| part.lemma(offset))
-                    .take_while(|lemma| lemma.starts_with(&query))
-                    .take(limit),
-            );
+            let start = part.lower_bound(query);
+            for row in start..part.len() {
+                let lemma = part.lemma(row);
+                if !lemma.starts_with(query) {
+                    break;
+                }
+                if let Err(slot) = words.binary_search(&lemma) {
+                    if slot == limit {
+                        break;
+                    }
+                    if words.len() == limit {
+                        words.pop();
+                    }
+                    words.insert(slot, lemma);
+                }
+            }
         }
-        words.into_iter().take(limit).collect()
+        words
     }
 
-    pub fn lookup(&self, query: &str) -> io::Result<Vec<Meaning<'_>>> {
-        let query = key(query);
-        let mut meanings = Vec::new();
+    #[cfg(test)]
+    pub fn lookup(&mut self, query: &str) -> io::Result<&[Meaning]> {
+        self.lookup_key(key(query))
+    }
+
+    fn lookup_key(&mut self, query: Cow<'_, str>) -> io::Result<&[Meaning]> {
         if query.is_empty() {
-            return Ok(meanings);
+            return Ok(&[]);
         }
+        if let Some(position) = self.recent.iter().position(|entry| entry.query == query) {
+            self.recent.make_contiguous()[..=position].rotate_right(1);
+        } else {
+            let entry = self.collect_meanings(query.into_owned())?;
+            // Limit both the number of queries and the total records they expand.
+            let mut bytes = entry.record_bytes
+                + self
+                    .recent
+                    .iter()
+                    .map(|entry| entry.record_bytes)
+                    .sum::<usize>();
+            while self.recent.len() >= MAX_CACHED_QUERIES || bytes > MAX_LOOKUP_BYTES {
+                let Some(old) = self.recent.pop_back() else {
+                    break;
+                };
+                bytes -= old.record_bytes;
+            }
+            self.recent.push_front(entry);
+        }
+        Ok(&self.recent[0].meanings)
+    }
+
+    fn collect_meanings(&self, query: String) -> io::Result<Entry> {
+        let mut meanings = Vec::new();
+        let mut budget = MAX_LOOKUP_BYTES;
+        let mut record = Vec::new();
+        let mut related = Vec::new();
+        let mut rows = Vec::new();
+        let mut candidate = String::new();
         for pos in Pos::ALL {
             let part = &self.parts[pos as usize];
-            let mut rows = Vec::new();
-            if let Some(exact) = part.find(&query) {
-                rows.push(exact);
-            }
-            if let Some(forms) = part.exceptions.get(query.as_str()) {
-                rows.extend(forms.iter().filter_map(|form| part.find(form)));
+            rows.clear();
+            let mut add = |word: &str| {
+                if let Some(row) = part.find(word)
+                    && !rows.contains(&row)
+                {
+                    rows.push(row);
+                }
+            };
+            add(&query);
+            if let Some(forms) = part.exceptions.get(&query) {
+                for form in forms {
+                    add(form);
+                }
             } else {
                 for (suffix, replacement) in pos.rules() {
-                    if let Some(stem) = query.strip_suffix(suffix)
-                        && let Some(row) = part.find(&format!("{stem}{replacement}"))
-                    {
-                        rows.push(row);
+                    if let Some(stem) = query.strip_suffix(suffix) {
+                        if replacement.is_empty() {
+                            add(stem);
+                        } else {
+                            candidate.clear();
+                            candidate.push_str(stem);
+                            candidate.push_str(replacement);
+                            add(&candidate);
+                        }
                     }
                 }
             }
-            let mut seen = BTreeSet::new();
-            for row in rows.into_iter().filter(|row| seen.insert(*row)) {
-                let (lemma, offsets) = index_entry(part.index_line(row)?, pos)?;
-                for offset in offsets {
-                    let synset = part.synset(offset?, pos)?;
-                    meanings.push(self.meaning(pos, lemma, synset)?);
+            for &row in &rows {
+                let lemma = part.lemma(row);
+                for &sense in part.senses(row) {
+                    if meanings.len() >= MAX_SENSES {
+                        return Err(invalid("too many senses"));
+                    }
+                    let synset = part.synset(sense as usize, pos, &mut record, &mut budget)?;
+                    meanings.push(self.meaning(pos, lemma, synset, &mut related, &mut budget)?);
                 }
             }
         }
-        Ok(meanings)
+        Ok(Entry {
+            query,
+            meanings,
+            record_bytes: MAX_LOOKUP_BYTES - budget,
+        })
     }
 
-    fn meaning<'a>(
-        &'a self,
+    fn meaning(
+        &self,
         pos: Pos,
-        lemma: &'a str,
-        synset: Synset<'a>,
-    ) -> io::Result<Meaning<'a>> {
-        let member_matches = |word: &str| key(word) == lemma;
+        lemma: &str,
+        synset: Synset<'_>,
+        related: &mut Vec<u8>,
+        budget: &mut usize,
+    ) -> io::Result<Meaning> {
+        let member_matches = |word: &str| word.eq_ignore_ascii_case(lemma) || key(word) == lemma;
         let display_lemma = synset
             .words
             .iter()
@@ -168,23 +261,32 @@ impl WordNet {
             if link.source != 0 && !member_matches(synset.words[link.source - 1]) {
                 continue;
             }
-            let target = self.parts[link.pos as usize].synset(link.offset, link.pos)?;
+            let part = &self.parts[link.pos as usize];
+            let target = part.synset(
+                record_id(&part.records, link.offset)?,
+                link.pos,
+                related,
+                budget,
+            )?;
             if link.target == 0 {
-                antonyms.extend(target.words);
+                antonyms.extend(target.words.into_iter().map(str::to_owned));
             } else {
                 antonyms.insert(
-                    *target
+                    target
                         .words
                         .get(link.target - 1)
-                        .ok_or_else(|| invalid("invalid target member"))?,
+                        .ok_or_else(|| invalid("invalid target member"))?
+                        .to_string(),
                 );
             }
         }
         let mut gloss = synset.gloss.split("; \"");
-        let definition = gloss.next().unwrap_or_default();
-        let examples = gloss.map(|example| example.trim_end_matches('"')).collect();
+        let definition = gloss.next().unwrap_or_default().to_owned();
+        let examples = gloss
+            .map(|example| example.trim_end_matches('"').to_owned())
+            .collect();
         Ok(Meaning {
-            lemma: display_lemma,
+            lemma: display_lemma.to_owned(),
             pos,
             definition,
             examples,
@@ -192,17 +294,28 @@ impl WordNet {
                 .words
                 .into_iter()
                 .filter(|word| !member_matches(word))
+                .map(str::to_owned)
                 .collect(),
             antonyms: antonyms.into_iter().collect(),
         })
     }
 }
 
-fn key(query: &str) -> String {
-    if query.len() > MAX_QUERY_BYTES {
-        return String::new();
+fn key(query: &str) -> Cow<'_, str> {
+    if query.len() > MAX_QUERY_BYTES || query.contains('\0') {
+        return Cow::Borrowed("");
     }
-    let mut key = String::new();
+    if query.is_ascii()
+        && !query
+            .bytes()
+            .any(|byte| byte.is_ascii_uppercase() || byte.is_ascii_whitespace() || byte == 0x0b)
+        && !query.starts_with('_')
+        && !query.ends_with('_')
+        && !query.contains("__")
+    {
+        return Cow::Borrowed(query);
+    }
+    let mut key = String::with_capacity(query.len());
     for word in query
         .split(|c: char| c == '_' || c.is_whitespace())
         .filter(|word| !word.is_empty())
@@ -214,145 +327,266 @@ fn key(query: &str) -> String {
     }
     if key.is_ascii() {
         key.make_ascii_lowercase();
-        key
+        Cow::Owned(key)
     } else {
-        key.to_lowercase()
+        Cow::Owned(key.to_lowercase())
     }
 }
 
+// The final row marks both ends. No slice refers to the original index file.
+struct Row {
+    lemma: u32,
+    length: u16,
+    sense: u32,
+}
+
 struct Part {
-    index: String,
-    rows: Box<[u32]>,
-    data: String,
+    lemmas: String,
+    rows: Box<[Row]>,
+    starts: [u32; 257],
+    senses: Box<[u32]>,
+    data: File,
+    records: Box<[u32]>,
     exceptions: BTreeMap<String, Vec<String>>,
 }
 
 impl Part {
     fn open(path: &Path, pos: Pos) -> io::Result<Self> {
         let suffix = pos.suffix();
+        let data = File::open(path.join(format!("data.{suffix}")))?;
+        let records = record_offsets(&data, data.metadata()?.len())?;
         let index = read(&path.join(format!("index.{suffix}")))?;
-        let data = read(&path.join(format!("data.{suffix}")))?;
         let mut rows = Vec::new();
+        let mut lemmas = String::new();
+        let mut senses = Vec::new();
         let mut previous = "";
-        let mut offset = 0;
-        for line in index.split_inclusive('\n') {
-            if !line.starts_with(' ') && !line.trim().is_empty() {
-                let (lemma, offsets) = index_entry(line, pos)?;
-                if previous >= lemma {
-                    return Err(invalid("unsorted lemma index"));
-                }
-                for offset in offsets {
-                    let offset = offset?;
-                    let record = line_at(&data, offset)?;
-                    if number(record.split_ascii_whitespace().next())? != offset {
-                        return Err(invalid("synset offset does not match data"));
-                    }
-                }
-                previous = lemma;
-                rows.push(u32::try_from(offset).map_err(|_| invalid("index offset too large"))?);
+        // Both arrays have fewer elements than bytes in the 32 MiB index.
+        for line in index.lines() {
+            if line.starts_with(' ') || line.is_empty() {
+                continue;
             }
-            offset += line.len();
+            let (lemma, offsets) = index_entry(line, pos)?;
+            if previous >= lemma
+                || lemma.len() > MAX_QUERY_BYTES
+                || rows.len() >= MAX_ROWS
+                || lemma.contains('\0')
+            {
+                return Err(invalid("invalid or unsorted lemma index"));
+            }
+            previous = lemma;
+            rows.push(Row {
+                lemma: lemmas.len() as u32,
+                length: lemma.len() as u16,
+                sense: senses.len() as u32,
+            });
+            lemmas.push_str(lemma);
+            for offset in offsets {
+                let id = record_id(&records, offset?)?;
+                senses.push(id as u32);
+            }
         }
         if rows.is_empty() {
             return Err(invalid("empty lemma index"));
         }
+        rows.push(Row {
+            lemma: lemmas.len() as u32,
+            length: 0,
+            sense: senses.len() as u32,
+        });
+        lemmas.shrink_to_fit();
+        // UTF-8 byte order matches str ordering. Index the first byte so
+        // exact and prefix searches only visit the matching range.
+        let starts = std::array::from_fn(|byte| {
+            rows[..rows.len() - 1]
+                .partition_point(|row| (lemmas.as_bytes()[row.lemma as usize] as usize) < byte)
+                as u32
+        });
         let mut exceptions: BTreeMap<String, Vec<String>> = BTreeMap::new();
-        for line in read(&path.join(format!("{suffix}.exc")))?.lines() {
+        for (number, line) in read(&path.join(format!("{suffix}.exc")))?
+            .lines()
+            .enumerate()
+        {
+            if number >= MAX_EXCEPTION_LINES || line.len() > MAX_QUERY_BYTES || line.contains('\0')
+            {
+                return Err(invalid("excessive exception data"));
+            }
             let mut words = line.split_ascii_whitespace();
             if let Some(form) = words.next() {
-                let forms = exceptions.entry(key(form)).or_default();
+                let forms = exceptions.entry(key(form).into_owned()).or_default();
                 let count = forms.len();
-                forms.extend(words.map(key));
+                for base in words {
+                    if forms.len() >= MAX_BASE_FORMS {
+                        return Err(invalid("too many exception forms"));
+                    }
+                    forms.push(key(base).into_owned());
+                }
                 if forms.len() == count {
                     return Err(invalid("exception without base form"));
                 }
             }
         }
         Ok(Self {
-            index,
+            lemmas,
             rows: rows.into_boxed_slice(),
+            starts,
+            senses: senses.into_boxed_slice(),
             data,
+            records,
             exceptions,
         })
     }
 
-    fn lemma(&self, offset: u32) -> &str {
-        // Offsets on this list come from the validated index.
-        self.index[offset as usize..]
-            .split_ascii_whitespace()
-            .next()
-            .unwrap_or_default()
+    fn len(&self) -> usize {
+        self.rows.len() - 1
+    }
+
+    fn lemma(&self, row: usize) -> &str {
+        &self.lemmas[self.rows[row].lemma as usize..self.rows[row + 1].lemma as usize]
+    }
+
+    fn senses(&self, row: usize) -> &[u32] {
+        &self.senses[self.rows[row].sense as usize..self.rows[row + 1].sense as usize]
+    }
+
+    fn lower_bound(&self, query: &str) -> usize {
+        let Some(&first) = query.as_bytes().first() else {
+            return 0;
+        };
+        let start = self.starts[first as usize] as usize;
+        let end = self.starts[first as usize + 1] as usize;
+        start
+            + self.rows[start..end].partition_point(|row| {
+                let start = row.lemma as usize;
+                &self.lemmas[start..start + row.length as usize] < query
+            })
     }
 
     fn find(&self, query: &str) -> Option<usize> {
-        self.rows
-            .binary_search_by(|&offset| self.lemma(offset).cmp(query))
-            .ok()
-            .map(|index| self.rows[index] as usize)
+        let row = self.lower_bound(query);
+        (row < self.len() && self.lemma(row) == query).then_some(row)
     }
 
-    fn index_line(&self, offset: usize) -> io::Result<&str> {
-        line_at(&self.index, offset)
+    fn synset<'a>(
+        &self,
+        id: usize,
+        pos: Pos,
+        buffer: &'a mut Vec<u8>,
+        budget: &mut usize,
+    ) -> io::Result<Synset<'a>> {
+        let offset = self.records[id];
+        let size = (self.records[id + 1] - offset) as usize;
+        *budget = budget
+            .checked_sub(size)
+            .ok_or_else(|| invalid("lookup exceeds byte limit"))?;
+        buffer.resize(size, 0);
+        self.data.read_exact_at(buffer, u64::from(offset))?;
+        let line = std::str::from_utf8(buffer).map_err(|_| invalid("invalid UTF-8 in record"))?;
+        parse_synset(line, offset as usize, pos)
     }
+}
 
-    fn synset(&self, offset: usize, pos: Pos) -> io::Result<Synset<'_>> {
-        let (fields, gloss) = line_at(&self.data, offset)?
-            .split_once('|')
-            .ok_or_else(|| invalid("missing synset gloss"))?;
-        let mut fields = fields.split_ascii_whitespace();
-        if number(fields.next())? != offset
-            || Pos::from_code(fields.nth(1).unwrap_or_default()) != Some(pos)
+fn record_id(records: &[u32], offset: usize) -> io::Result<usize> {
+    let offset = u32::try_from(offset).map_err(|_| invalid("synset offset too large"))?;
+    records[..records.len() - 1]
+        .binary_search(&offset)
+        .map_err(|_| invalid("offset must point to a synset"))
+}
+
+fn record_offsets(data: impl Read, len: u64) -> io::Result<Box<[u32]>> {
+    if len > MAX_FILE_BYTES {
+        return Err(invalid("WordNet file is too large"));
+    }
+    let mut reader = BufReader::with_capacity(MAX_RECORD_BYTES, data);
+    let mut records = Vec::new();
+    let mut line = String::new();
+    let mut offset = 0;
+    while offset < len {
+        line.clear();
+        let size = reader
+            .by_ref()
+            .take(MAX_RECORD_BYTES as u64 + 1)
+            .read_line(&mut line)?;
+        if size == 0 || size > MAX_RECORD_BYTES || size as u64 > len - offset || line.contains('\0')
         {
-            return Err(invalid("invalid synset offset or part of speech"));
+            return Err(invalid("invalid WordNet record size"));
         }
-        let count = hex(fields.next())?;
-        if count == 0 || count > 255 {
-            return Err(invalid("invalid synset member count"));
+        if line == "\n" && offset + size as u64 == len {
+            break;
         }
-        let mut words = Vec::with_capacity(count);
-        for _ in 0..count {
-            let word = fields
-                .next()
-                .ok_or_else(|| invalid("missing synset member"))?;
-            hex(fields.next())?;
-            words.push(if pos == Pos::Adjective {
-                ["(a)", "(p)", "(ip)"]
-                    .iter()
-                    .find_map(|marker| word.strip_suffix(marker))
-                    .unwrap_or(word)
-            } else {
-                word
+        if line.starts_with(' ') && !records.is_empty() {
+            return Err(invalid("unexpected header inside WordNet records"));
+        }
+        if !line.starts_with(' ') {
+            if records.len() >= MAX_ROWS
+                || number(line.split_ascii_whitespace().next())? != offset as usize
+            {
+                return Err(invalid("synset offset does not match data"));
+            }
+            records.push(offset as u32);
+        }
+        offset += size as u64;
+    }
+    records.push(offset as u32);
+    Ok(records.into_boxed_slice())
+}
+
+fn parse_synset(line: &str, offset: usize, pos: Pos) -> io::Result<Synset<'_>> {
+    let (fields, gloss) = line
+        .split_once('|')
+        .ok_or_else(|| invalid("missing synset gloss"))?;
+    let mut fields = fields.split_ascii_whitespace();
+    if number(fields.next())? != offset
+        || Pos::from_code(fields.nth(1).unwrap_or_default()) != Some(pos)
+    {
+        return Err(invalid("invalid synset offset or part of speech"));
+    }
+    let count = hex(fields.next())?;
+    if count == 0 || count > 255 {
+        return Err(invalid("invalid synset member count"));
+    }
+    let mut words = Vec::with_capacity(count);
+    for _ in 0..count {
+        let word = fields
+            .next()
+            .ok_or_else(|| invalid("missing synset member"))?;
+        hex(fields.next())?;
+        words.push(if pos == Pos::Adjective {
+            ["(a)", "(p)", "(ip)"]
+                .iter()
+                .find_map(|marker| word.strip_suffix(marker))
+                .unwrap_or(word)
+        } else {
+            word
+        });
+    }
+    let count = number(fields.next())?;
+    let mut antonyms = Vec::new();
+    for _ in 0..count {
+        let kind = fields.next().ok_or_else(|| invalid("missing relation"))?;
+        let offset = number(fields.next())?;
+        let pos = fields
+            .next()
+            .and_then(Pos::from_code)
+            .ok_or_else(|| invalid("invalid relation part of speech"))?;
+        let slots = hex(fields.next())?;
+        let (source, target) = (slots >> 8, slots & 255);
+        if source > words.len() || (source == 0) != (target == 0) {
+            return Err(invalid("invalid relation member"));
+        }
+        if kind == "!" {
+            antonyms.push(Link {
+                offset,
+                pos,
+                source,
+                target,
             });
         }
-        let count = number(fields.next())?;
-        let mut antonyms = Vec::new();
-        for _ in 0..count {
-            let kind = fields.next().ok_or_else(|| invalid("missing relation"))?;
-            let offset = number(fields.next())?;
-            let pos = fields
-                .next()
-                .and_then(Pos::from_code)
-                .ok_or_else(|| invalid("invalid relation part of speech"))?;
-            let slots = hex(fields.next())?;
-            let (source, target) = (slots >> 8, slots & 255);
-            if source > words.len() || (source == 0) != (target == 0) {
-                return Err(invalid("invalid relation member"));
-            }
-            if kind == "!" {
-                antonyms.push(Link {
-                    offset,
-                    pos,
-                    source,
-                    target,
-                });
-            }
-        }
-        Ok(Synset {
-            words,
-            gloss: gloss.trim(),
-            antonyms,
-        })
     }
+    Ok(Synset {
+        words,
+        gloss: gloss.trim(),
+        antonyms,
+    })
 }
 
 struct Synset<'a> {
@@ -379,7 +613,7 @@ fn index_entry(
     }
     let count = number(fields.next())?;
     let symbols = number(fields.next())?;
-    if count == 0 || symbols > 32 {
+    if count == 0 || count > MAX_SENSES || symbols > 32 {
         return Err(invalid("invalid index counts"));
     }
     if number(fields.nth(symbols))? != count {
@@ -406,15 +640,6 @@ fn read(path: &Path) -> io::Result<String> {
     String::from_utf8(bytes).map_err(|_| invalid("invalid UTF-8 in WordNet file"))
 }
 
-fn line_at(text: &str, offset: usize) -> io::Result<&str> {
-    if offset != 0 && text.as_bytes().get(offset - 1) != Some(&b'\n') {
-        return Err(invalid("offset must point to a whole line"));
-    }
-    text.get(offset..)
-        .and_then(|tail| tail.lines().next())
-        .ok_or_else(|| invalid("offset outside WordNet file"))
-}
-
 fn number(field: Option<&str>) -> io::Result<usize> {
     field
         .and_then(|field| field.parse().ok())
@@ -437,23 +662,44 @@ mod tests {
 
     #[test]
     fn rejects_bad_record_offsets_and_counts() {
-        assert!(line_at("12\n34\n", 1).is_err());
-        assert!(line_at("12\n34\n", usize::MAX).is_err());
+        assert!(record_offsets(&b"0 ok\n"[..], MAX_FILE_BYTES + 1).is_err());
+        assert!(record_offsets(&b"0 ok\n"[..], 6).is_err());
+        assert!(record_offsets(&b"0 \xff\n"[..], 4).is_err());
+        assert!(record_offsets(&b"1 abc\n"[..], 6).is_err());
+        let too_long = vec![b'a'; MAX_RECORD_BYTES + 1];
+        assert!(record_offsets(too_long.as_slice(), too_long.len() as u64).is_err());
+        assert_eq!(record_id(&[12, 48, 68], 48).ok(), Some(1));
+        for offset in [0, 13, 68, usize::MAX] {
+            assert!(record_id(&[12, 48, 68], offset).is_err());
+        }
         assert!(index_entry("word n 2 0 2 0 00000001", Pos::Noun).is_err());
         assert!(index_entry("word n 1 0 1 0 00000001", Pos::Verb).is_err());
-        let part = Part {
-            index: String::new(),
-            rows: Box::default(),
-            data: "00000000 00 a 01 happy 0 001 ! 00001000 a 0201 | definition".into(),
-            exceptions: BTreeMap::new(),
-        };
-        assert!(part.synset(0, Pos::Adjective).is_err());
+        assert!(
+            parse_synset(
+                "00000000 00 a 01 happy 0 001 ! 00001000 a 0201 | definition",
+                0,
+                Pos::Adjective
+            )
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn normalized_keys_are_bounded_and_unicode_aware() {
+        assert!(matches!(key("ice_cream"), Cow::Borrowed(_)));
+        assert_eq!(key(" ___ICY\u{2003}__Café "), "icy_café");
+        assert_eq!(key("ΟΣ"), "ος");
+        assert_eq!(key("a\u{b}b"), "a_b");
+        assert_eq!(key("İ"), "i\u{307}");
+        assert!(key("bad\0word").is_empty());
+        assert_eq!(key(&"é".repeat(256)).len(), MAX_QUERY_BYTES);
+        assert!(key(&"é".repeat(257)).is_empty());
     }
 
     #[test]
     #[ignore = "prepare the pinned dataset with tools/prepare-wordnet.sh"]
     fn published_wordnet_lookup() -> io::Result<()> {
-        let dictionary = WordNet::open(Path::new("assets/wordnet-2025"))?;
+        let mut dictionary = WordNet::open(Path::new("assets/wordnet-2025"))?;
         let banks = dictionary.lookup("BANKS")?;
         assert!(
             banks
@@ -478,18 +724,46 @@ mod tests {
         assert!(
             happy
                 .iter()
-                .any(|entry| entry.antonyms.contains(&"unhappy"))
+                .any(|entry| entry.antonyms.iter().any(|term| term == "unhappy"))
         );
         let resilient = dictionary.lookup("resilient")?;
         assert!(resilient.iter().any(|entry| {
             entry.pos == Pos::Adjective
-                && entry.synonyms.contains(&"springy")
+                && entry.synonyms.iter().any(|term| term == "springy")
                 && entry
                     .examples
                     .iter()
                     .any(|example| example.contains("seasoned hickory"))
         }));
         assert!(dictionary.lookup("zzzxxyynovv")?.is_empty());
+        assert!(
+            dictionary
+                .lookup(&"x".repeat(MAX_QUERY_BYTES + 1))?
+                .is_empty()
+        );
+        assert!(dictionary.lookup("unterminated\0query")?.is_empty());
+        assert_eq!(
+            dictionary.suggest("ice cr", 8),
+            dictionary.suggest("ICE__CR", 8)
+        );
+        assert!(
+            dictionary
+                .lookup("ice\u{2003}Cream")?
+                .iter()
+                .any(|entry| entry.lemma == "ice_cream")
+        );
+        for number in 0..50 {
+            dictionary.lookup(&format!("zzzz-{number}"))?;
+        }
+        assert_eq!(dictionary.recent.len(), MAX_CACHED_QUERIES);
+        assert!(
+            dictionary
+                .recent
+                .iter()
+                .map(|entry| entry.record_bytes)
+                .sum::<usize>()
+                <= MAX_LOOKUP_BYTES
+        );
         Ok(())
     }
 }

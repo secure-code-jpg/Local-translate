@@ -1,5 +1,6 @@
+#[cfg(test)]
 use std::io;
-use std::sync::mpsc::{self, Receiver, TryRecvError};
+use std::sync::mpsc::{self, Receiver, SyncSender, TryRecvError};
 use std::thread;
 
 use eframe::egui;
@@ -11,8 +12,8 @@ use crate::dictionary::{MAX_QUERY_BYTES, Meaning, WordNet};
 enum Data {
     #[default]
     Unloaded,
-    Loading(Receiver<io::Result<WordNet>>),
-    Ready(Box<WordNet>),
+    Loading(Receiver<Worker>),
+    Ready(Worker),
     Failed,
 }
 
@@ -20,7 +21,6 @@ enum Data {
 pub struct Dictionary {
     query: String,
     data: Data,
-    search: Option<Search>,
 }
 
 impl Dictionary {
@@ -35,12 +35,13 @@ impl Dictionary {
         let editor = ui
             .add(
                 egui::TextEdit::singleline(&mut self.query)
+                    .char_limit(MAX_QUERY_BYTES + 1)
                     .desired_width(ui.available_width())
                     .hint_text("Word or phrase"),
             )
             .labelled_by(label.id);
 
-        match &self.data {
+        match &mut self.data {
             Data::Unloaded | Data::Loading(_) => {
                 ui.label("Loading WordNet…");
             }
@@ -51,18 +52,24 @@ impl Dictionary {
                     ui.ctx().request_repaint();
                 }
             }
-            Data::Ready(index) => {
+            Data::Ready(worker) => {
                 if self.query.len() > MAX_QUERY_BYTES {
-                    self.search = None;
                     ui.label("Enter a shorter word or phrase.");
                     return;
                 }
                 if self.query.trim().is_empty() {
-                    self.search = None;
                     ui.label("Type a word or phrase to look it up.");
                     return;
                 }
-                let search = cached_search(&mut self.search, index, &self.query);
+                let search = match worker.search(&self.query) {
+                    Ok(Some(search)) => search,
+                    Ok(None) => return,
+                    Err(()) => {
+                        self.data = Data::Failed;
+                        ui.ctx().request_repaint();
+                        return;
+                    }
+                };
                 ui.horizontal_wrapped(|ui| {
                     for word in &search.suggestions {
                         if ui.button(word.as_str()).clicked() {
@@ -77,7 +84,9 @@ impl Dictionary {
                         }
                     }
                 });
-                let search = cached_search(&mut self.search, index, &self.query);
+                if self.query != search.query {
+                    return;
+                }
                 match &search.lines {
                     Some(lines) if lines.is_empty() => {
                         ui.label("No WordNet entries found.");
@@ -101,10 +110,33 @@ impl Dictionary {
             let (send, receive) = mpsc::sync_channel(1);
             let repaint = context.clone();
             self.data = if thread::Builder::new()
-                .name("wordnet-load".into())
+                .name("wordnet".into())
                 .spawn(move || {
-                    let _ = send.send(WordNet::installed());
+                    let Ok(mut index) = WordNet::installed() else {
+                        drop(send);
+                        repaint.request_repaint();
+                        return;
+                    };
+                    let (requests, queries) = mpsc::sync_channel(1);
+                    let (results, replies) = mpsc::sync_channel(1);
+                    if send
+                        .send(Worker {
+                            requests,
+                            replies,
+                            waiting: false,
+                            last: None,
+                        })
+                        .is_err()
+                    {
+                        return;
+                    }
                     repaint.request_repaint();
+                    while let Ok(query) = queries.recv() {
+                        if results.send(Search::new(&mut index, query)).is_err() {
+                            break;
+                        }
+                        repaint.request_repaint();
+                    }
                 })
                 .is_ok()
             {
@@ -115,8 +147,8 @@ impl Dictionary {
         }
         if let Data::Loading(receive) = &self.data {
             match receive.try_recv() {
-                Ok(Ok(index)) => self.data = Data::Ready(Box::new(index)),
-                Ok(Err(_)) | Err(TryRecvError::Disconnected) => self.data = Data::Failed,
+                Ok(worker) => self.data = Data::Ready(worker),
+                Err(TryRecvError::Disconnected) => self.data = Data::Failed,
                 Err(TryRecvError::Empty) => {}
             }
         }
@@ -136,18 +168,52 @@ enum Line {
     Space,
 }
 
-fn cached_search<'a>(cache: &'a mut Option<Search>, index: &WordNet, query: &str) -> &'a Search {
-    if cache.as_ref().is_some_and(|search| search.query != query) {
-        *cache = None;
-    }
-    cache.get_or_insert_with(|| Search {
-        query: query.to_owned(),
-        suggestions: index.suggest(query, 8).into_iter().map(display).collect(),
-        lines: index.lookup(query).ok().map(format_meanings),
-    })
+struct Worker {
+    requests: SyncSender<String>,
+    replies: Receiver<Search>,
+    waiting: bool,
+    last: Option<Search>,
 }
 
-fn format_meanings(meanings: Vec<Meaning<'_>>) -> Vec<Line> {
+impl Worker {
+    // At most one lookup is in flight. The editor holds the latest pending
+    // query, so intermediate keystrokes never accumulate behind a slow read.
+    fn search(&mut self, query: &str) -> Result<Option<&Search>, ()> {
+        if self.waiting {
+            match self.replies.try_recv() {
+                Ok(result) => {
+                    self.waiting = false;
+                    self.last = Some(result);
+                }
+                Err(TryRecvError::Empty) => return Ok(None),
+                Err(TryRecvError::Disconnected) => return Err(()),
+            }
+        }
+        if self
+            .last
+            .as_ref()
+            .is_some_and(|search| search.query == query)
+        {
+            return Ok(self.last.as_ref());
+        }
+        self.requests.try_send(query.to_owned()).map_err(|_| ())?;
+        self.waiting = true;
+        Ok(None)
+    }
+}
+
+impl Search {
+    fn new(index: &mut WordNet, query: String) -> Self {
+        let (suggestions, meanings) = index.search(&query);
+        Self {
+            suggestions,
+            lines: meanings.ok().map(format_meanings),
+            query,
+        }
+    }
+}
+
+fn format_meanings(meanings: &[Meaning]) -> Vec<Line> {
     let mut lines = Vec::new();
     let mut previous_pos = None;
     let mut previous_lemma = "";
@@ -159,8 +225,8 @@ fn format_meanings(meanings: Vec<Meaning<'_>>) -> Vec<Line> {
             previous_lemma = "";
         }
         if previous_lemma != meaning.lemma {
-            lines.push(Line::Bold(display(meaning.lemma)));
-            previous_lemma = meaning.lemma;
+            lines.push(Line::Bold(display(&meaning.lemma)));
+            previous_lemma = &meaning.lemma;
             number = 0;
         }
         number += 1;
@@ -169,26 +235,25 @@ fn format_meanings(meanings: Vec<Meaning<'_>>) -> Vec<Line> {
         append_terms(&mut lines, "Antonyms", &meaning.antonyms);
         if !meaning.examples.is_empty() {
             lines.push(Line::Bold("Examples".to_owned()));
-            lines.extend(
-                meaning
-                    .examples
-                    .into_iter()
-                    .map(|example| Line::Text(example.to_owned())),
-            );
+            lines.extend(meaning.examples.iter().cloned().map(Line::Text));
         }
         lines.push(Line::Space);
     }
     lines
 }
 
-fn append_terms(lines: &mut Vec<Line>, label: &str, terms: &[&str]) {
+fn append_terms(lines: &mut Vec<Line>, label: &str, terms: &[String]) {
     if let Some((first, rest)) = terms.split_first() {
         let mut line = format!("{label}  {first}");
         for term in rest {
             line.push_str(", ");
             line.push_str(term);
         }
-        lines.push(Line::Text(display(&line)));
+        lines.push(Line::Text(if line.contains('_') {
+            display(&line)
+        } else {
+            line
+        }));
     }
 }
 
@@ -222,10 +287,7 @@ mod tests {
     #[ignore = "requires the prepared WordNet files"]
     fn typing_after_a_suggestion_appends_to_the_selected_phrase() -> io::Result<()> {
         let context = egui::Context::default();
-        let mut dictionary = Dictionary {
-            data: Data::Ready(Box::new(WordNet::installed()?)),
-            ..Default::default()
-        };
+        let mut dictionary = Dictionary::default();
         let mut render = |events| {
             let frame = context.run_ui(
                 egui::RawInput {
@@ -262,8 +324,17 @@ mod tests {
             render(click(egui::pos2(60.0, 28.0), pressed));
         }
         render(vec![egui::Event::Text("ice cr".into())]);
-        let suggestion =
-            render(vec![]).ok_or_else(|| io::Error::other("missing ice cream button"))?;
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        let suggestion = loop {
+            if let Some(pos) = render(vec![]) {
+                break pos;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "missing ice cream button"
+            );
+            thread::sleep(std::time::Duration::from_millis(5));
+        };
         for pressed in [true, false] {
             render(click(suggestion, pressed));
         }
@@ -273,31 +344,99 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "requires the prepared WordNet files"]
-    fn dictionary_cache_refreshes_when_a_suggestion_changes_the_query() -> io::Result<()> {
-        let index = WordNet::installed()?;
-        let mut cache = None;
-        let search = cached_search(&mut cache, &index, "ice cr");
-        let suggestion = search
-            .suggestions
-            .iter()
-            .find(|word| word.as_str() == "ice cream")
-            .cloned()
-            .ok_or_else(|| io::Error::other("expected an ice cream suggestion"))?;
-        assert!(search.lines.as_ref().is_some_and(Vec::is_empty));
+    fn only_the_latest_query_can_reach_the_screen() {
+        let (requests, received) = mpsc::sync_channel(1);
+        let (results, replies) = mpsc::sync_channel(1);
+        let mut worker = Worker {
+            requests,
+            replies,
+            last: None,
+            waiting: false,
+        };
+        for query in ["i", "ic", "ice", "ice c", "ice cr"] {
+            assert!(worker.search(query).unwrap().is_none());
+        }
+        assert_eq!(received.try_recv().unwrap(), "i");
+        for query in ["i", "ice cream"] {
+            results
+                .send(Search {
+                    query: query.into(),
+                    suggestions: vec![],
+                    lines: Some(vec![]),
+                })
+                .unwrap();
+            let current = worker.search("ice cream").unwrap();
+            if query == "i" {
+                assert!(current.is_none());
+                assert_eq!(received.try_recv().unwrap(), "ice cream");
+            } else {
+                assert_eq!(current.unwrap().query, "ice cream");
+            }
+        }
+        assert!(worker.search("ice cream").unwrap().is_some());
+        assert!(received.try_recv().is_err());
+    }
 
-        let matches = cached_search(&mut cache, &index, &suggestion);
-        assert!(matches.lines.as_ref().is_some_and(|lines| {
-            lines
-                .iter()
-                .any(|line| matches!(line, Line::Bold(word) if word == "ice cream"))
-        }));
-        assert!(
-            cached_search(&mut cache, &index, "notarealwordxyz")
-                .lines
-                .as_ref()
-                .is_some_and(Vec::is_empty)
+    #[test]
+    #[ignore = "requires the prepared WordNet files"]
+    fn rapid_dictionary_input() {
+        use std::time::{Duration, Instant};
+        let context = egui::Context::default();
+        let mut dictionary = Dictionary::default();
+        let render = |dictionary: &mut Dictionary, events| {
+            let frame = context.run_ui(
+                egui::RawInput {
+                    events,
+                    ..Default::default()
+                },
+                |ui| dictionary.show(ui),
+            );
+            frame.drop_without_applying_deltas();
+        };
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !dictionary.is_ready() {
+            assert!(Instant::now() < deadline);
+            render(&mut dictionary, vec![]);
+            thread::sleep(Duration::from_millis(2));
+        }
+        for pressed in [true, false] {
+            let pos = egui::pos2(60.0, 28.0);
+            render(
+                &mut dictionary,
+                vec![
+                    egui::Event::PointerMoved(pos),
+                    egui::Event::PointerButton {
+                        pos,
+                        button: egui::PointerButton::Primary,
+                        pressed,
+                        modifiers: egui::Modifiers::NONE,
+                    },
+                ],
+            );
+        }
+        crate::ui::measure_typing("ice cream", |event| render(&mut dictionary, vec![event]));
+        assert_eq!(dictionary.query, "ice cream");
+        loop {
+            render(&mut dictionary, vec![]);
+            if let Data::Ready(worker) = &dictionary.data
+                && let Some(search) = &worker.last
+                && search.query == dictionary.query
+                && search.lines.as_ref().is_some_and(|lines| {
+                    lines
+                        .iter()
+                        .any(|line| matches!(line, Line::Bold(word) if word == "ice cream"))
+                })
+            {
+                break;
+            }
+            assert!(Instant::now() < deadline);
+            thread::sleep(Duration::from_millis(2));
+        }
+        render(
+            &mut dictionary,
+            vec![egui::Event::Paste("字".repeat(50_000))],
         );
-        Ok(())
+        assert!(dictionary.query.len() > MAX_QUERY_BYTES);
+        assert!(dictionary.query.chars().count() <= MAX_QUERY_BYTES + 1);
     }
 }

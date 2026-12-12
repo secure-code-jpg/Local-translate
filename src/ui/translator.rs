@@ -311,6 +311,8 @@ fn text_panel(
             ui.add_sized(
                 [width, height],
                 egui::TextEdit::multiline(text)
+                    // One excess character keeps oversized pastes visibly invalid.
+                    .char_limit(translation::MAX_INPUT + 1)
                     .desired_width(width)
                     .layouter(&mut layout),
             )
@@ -343,8 +345,11 @@ impl LanguagePicker {
                 if !self.open {
                     self.query.clear();
                 }
-                let filter =
-                    ui.add(egui::TextEdit::singleline(&mut self.query).hint_text("Find language"));
+                let filter = ui.add(
+                    egui::TextEdit::singleline(&mut self.query)
+                        .char_limit(64)
+                        .hint_text("Find language"),
+                );
                 if !self.open {
                     filter.request_focus();
                 }
@@ -523,6 +528,22 @@ mod tests {
                 vec![egui::Event::PointerMoved(pos), event],
             );
         }
+    }
+
+    #[test]
+    fn oversized_paste_stays_invalid_and_does_not_start_the_worker() {
+        let context = egui::Context::default();
+        let mut translator = Translator::default();
+        render(&mut translator, &context, 920.0, vec![]);
+        click(&mut translator, &context, egui::pos2(100.0, 150.0));
+        render(
+            &mut translator,
+            &context,
+            920.0,
+            vec![egui::Event::Paste("a".repeat(50_000))],
+        );
+        assert_eq!(translator.source.len(), translation::MAX_INPUT + 1);
+        assert!(translator.worker.is_none());
     }
 
     #[test]

@@ -28,6 +28,7 @@ The preparation scripts fetch and verify pinned resources. After updating a sour
 - [Build the Flatpak](flatpak/README.md)
 - [Firefox model files and SHA-256 hashes](tools/firefox-models.lock)
 - [Dictionary format](docs/dictionary-format.md)
+- [Dictionary performance and correctness](docs/dictionary-performance.md)
 - [Security scope](SECURITY.md) and [third-party notices](THIRD_PARTY_NOTICES.md)
 
 The feasibility directory and original implementation reports document the previous Hy-MT2 prototype.

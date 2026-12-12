@@ -123,7 +123,7 @@ fn pivot() -> io::Result<()> {
 #[ignore = "requires WordNet"]
 fn dictionary() -> io::Result<()> {
     let start = Instant::now();
-    let dictionary = WordNet::installed()?;
+    let mut dictionary = WordNet::installed()?;
     record("open", start, 0);
     for name in ["first", "repeat", "inflected", "missing"] {
         let query = match name {

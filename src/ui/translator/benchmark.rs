@@ -91,3 +91,25 @@ fn responsiveness() {
         translator.status
     );
 }
+
+#[test]
+#[ignore = "headless input measurement"]
+fn rapid_language_input() {
+    let context = egui::Context::default();
+    let mut translator = Translator::default();
+    render(&mut translator, &context, 920.0, vec![]);
+    click(&mut translator, &context, egui::pos2(60.0, 28.0));
+    render(&mut translator, &context, 920.0, vec![]);
+    assert!(translator.source_picker.open);
+    crate::ui::measure_typing("German", |event| {
+        render(&mut translator, &context, 920.0, vec![event]);
+    });
+    assert_eq!(translator.source_picker.query, "German");
+    render(
+        &mut translator,
+        &context,
+        920.0,
+        vec![egui::Event::Paste("a".repeat(50_000))],
+    );
+    assert_eq!(translator.source_picker.query.len(), 64);
+}
