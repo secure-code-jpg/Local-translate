@@ -8,6 +8,7 @@
     "--socket=wayland",
     "--device=dri"
   ],
+  "build-options": {"strip": true},
   "modules": [
     {
       "name": "local-translate",

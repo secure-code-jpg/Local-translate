@@ -2,9 +2,10 @@ use std::io;
 use std::time::Instant;
 
 use super::{Engine, Job, Route, State};
-use crate::languages::{DUTCH, ENGLISH};
+use crate::dictionary::WordNet;
+use crate::languages::{DUTCH, ENGLISH, GERMAN};
 
-pub fn run() -> io::Result<()> {
+pub fn run(check_offline: bool) -> io::Result<()> {
     let job = Job::new(Default::default());
     let route = Route {
         source: DUTCH,
@@ -28,6 +29,27 @@ pub fn run() -> io::Result<()> {
             start.elapsed().as_millis()
         );
         start = Instant::now();
+    }
+    if check_offline {
+        let pivot = Route {
+            source: DUTCH,
+            target: GERMAN,
+        };
+        let text = engine
+            .translate(pivot, "Waar is het station?", &job)
+            .map_err(|_| io::Error::other("Offline pivot translation failed"))?;
+        println!("CPU nl-de output={text}");
+        drop(engine);
+        let mut dictionary = WordNet::installed()?;
+        if !dictionary
+            .search("mice")
+            .1?
+            .iter()
+            .any(|entry| entry.lemma == "mouse" && !entry.definition.is_empty())
+        {
+            return Err(io::Error::other("Offline WordNet lookup failed"));
+        }
+        println!("WordNet mice -> mouse");
     }
     Ok(())
 }

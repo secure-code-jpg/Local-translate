@@ -17,7 +17,7 @@ fi
 
 digest=38b16326159f51853626b7d24a44c453fa88ab33f06fce5ec8fc5996d1c2be93
 printf '%s  %s\n' "$digest" "$archive" | sha256sum --check -
-unzip -q "$archive" 'oewn2025/index.*' 'oewn2025/data.*' 'oewn2025/*.exc' -d "$scratch"
+unzip -q "$archive" oewn2025/{index,data}.{noun,verb,adj,adv} oewn2025/{noun,verb,adj,adv}.exc -d "$scratch"
 install -m644 "$root/assets/wordnet-2025-notice.txt" "$scratch/oewn2025/NOTICE.txt"
 install -m644 "$root/assets/wordnet-2025-license.md" "$scratch/oewn2025/LICENSE.md"
 if [[ -e "$destination" ]]; then

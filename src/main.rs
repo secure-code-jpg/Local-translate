@@ -21,11 +21,18 @@ const TITLE: &str = "plain translate";
 fn main() -> ExitCode {
     let mut args = std::env::args_os().skip(1);
     if args.next().is_some_and(|arg| arg == "--benchmark") {
-        if args.next().as_deref() != Some(std::ffi::OsStr::new("cpu")) || args.next().is_some() {
-            eprintln!("Usage: local-translate --benchmark cpu");
-            return ExitCode::FAILURE;
-        }
-        return match translation::run_benchmark() {
+        let offline = match (
+            args.next().as_ref().and_then(|arg| arg.to_str()),
+            args.next(),
+        ) {
+            (Some("cpu"), None) => false,
+            (Some("offline"), None) => true,
+            _ => {
+                eprintln!("Usage: local-translate --benchmark cpu|offline");
+                return ExitCode::FAILURE;
+            }
+        };
+        return match translation::run_benchmark(offline) {
             Ok(()) => ExitCode::SUCCESS,
             Err(error) => {
                 eprintln!("Translation benchmark failed: {error}");

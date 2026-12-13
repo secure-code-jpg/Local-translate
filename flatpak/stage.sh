@@ -16,7 +16,9 @@ install -Dm755 "$binary" "$payload/bin/local-translate"
 install -Dm644 "flatpak/$app_id.desktop" "$payload/share/applications/$app_id.desktop"
 install -Dm644 "flatpak/$app_id.metainfo.xml" "$payload/share/metainfo/$app_id.metainfo.xml"
 install -Dm644 "assets/$app_id.svg" "$payload/share/icons/hicolor/scalable/apps/$app_id.svg"
-install -Dm644 THIRD_PARTY_NOTICES.md "$data/THIRD_PARTY_NOTICES.md"
+mkdir -p "$data/licenses"
+install -m644 THIRD_PARTY_NOTICES.md "$data/"
+install -m644 LICENSE vendor/egui-winit/LICENSE-* "$data/licenses/"
 mkdir -p "$data/wordnet-2025"
 for part in noun verb adj adv; do
     install -m644 assets/wordnet-2025/{index."$part",data."$part","$part".exc} "$data/wordnet-2025/"
@@ -25,7 +27,14 @@ install -m644 assets/wordnet-2025/{NOTICE.txt,LICENSE.md} "$data/wordnet-2025/"
 firefox="$data/firefox"
 install -Dm644 tools/translate.mjs "$firefox/translate.mjs"
 while read -r digest file path; do
-    install -Dm644 "assets/firefox/$file" "$firefox/$file"
+    # The clean CI workspace keeps these immutable through export. Local
+    # builds keep an independent snapshot even if assets are later changed.
+    if [[ ${GITHUB_ACTIONS:-} == true ]]; then
+        mkdir -p "$firefox/${file%/*}"
+        ln "assets/firefox/$file" "$firefox/$file"
+    else
+        install -Dm644 "assets/firefox/$file" "$firefox/$file"
+    fi
 done < tools/firefox-models.lock
 while read -r digest file; do
     install -Dm644 "assets/firefox/$file" "$firefox/$file"

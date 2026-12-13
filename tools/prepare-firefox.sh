@@ -22,7 +22,7 @@ if [[ ! -e "$destination" ]]; then
     download https://registry.npmjs.org/@browsermt/bergamot-translator/-/bergamot-translator-0.4.9.tgz \
         9011be93222d839d7448ffdf00549d53ce8f541fd782ffc79779d1756397c41f
     tar -xzf "$scratch/download" --strip-components=1 -C bergamot \
-        package/translator.js package/package.json package/worker/translator-worker.js \
+        package/package.json package/worker/translator-worker.js \
         package/worker/bergamot-translator-worker.js package/worker/bergamot-translator-worker.wasm
     # The package exports ESM but the worker uses CommonJS require().
     echo '{"type":"commonjs"}' > bergamot/worker/package.json
@@ -35,15 +35,23 @@ fi
 cd "$destination"
 install -m644 "$root/tools/translate.mjs" translate.mjs
 base=https://storage.googleapis.com/moz-fx-translations-data--303e-prod-translations-data
+# Opposite directions sometimes share a vocabulary. Only reuse verified bytes.
+declare -A verified
 while read -r digest file path; do
     if [[ -f "$file" ]] && printf '%s  %s\n' "$digest" "$file" | sha256sum --check --status; then
+        verified[$digest]=$file
         continue
     fi
-    echo "Preparing $file"
-    curl -fsSL --retry 3 --max-time 180 --max-filesize 134217728 "$base/$path" -o "$scratch/download"
-    gzip -dc "$scratch/download" | head -c 134217728 > "$scratch/model"
-    printf '%s  %s\n' "$digest" "$scratch/model" | sha256sum --check --status
     mkdir -p "${file%/*}"
+    if [[ -v verified[$digest] ]]; then
+        cp --reflink=auto -- "${verified[$digest]}" "$scratch/model"
+    else
+        echo "Preparing $file"
+        curl -fsSL --retry 3 --max-time 180 --max-filesize 134217728 "$base/$path" -o "$scratch/download"
+        gzip -dc "$scratch/download" | head -c 134217728 > "$scratch/model"
+    fi
+    printf '%s  %s\n' "$digest" "$scratch/model" | sha256sum --check --status
     mv -T "$scratch/model" "$file"
+    verified[$digest]=$file
 done < "$root/tools/firefox-models.lock"
 sha256sum --check "$root/tools/firefox-runtime.sha256"

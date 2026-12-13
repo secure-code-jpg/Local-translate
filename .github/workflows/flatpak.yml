@@ -14,26 +14,38 @@ jobs:
             - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
               with:
                   persist-credentials: false
-            - name: Install Flatpak build tools and runtime
+            - name: Build release and prepare verified resources
+              shell: bash
               run: |
+                  /usr/bin/time -f 'compile_s=%e max_rss_kib=%M' cargo build --release --locked &
+                  compile=$!
+                  (
+                      tools/prepare-wordnet.sh
+                      tools/prepare-firefox.sh
+                  ) &
+                  resources=$!
                   sudo apt-get update
                   sudo apt-get install -y flatpak flatpak-builder
                   flatpak remote-add --user flathub https://flathub.org/repo/flathub.flatpakrepo
                   flatpak install --user -y --no-related flathub org.freedesktop.Platform//26.08 org.freedesktop.Sdk//26.08
-            - name: Prepare verified offline resources
-              run: |
-                  tools/prepare-wordnet.sh
-                  tools/prepare-firefox.sh
-            - name: Build and stage the release
-              run: |
-                  cargo build --release --locked
+                  wait "$resources"
+                  wait "$compile"
+                  stat -c 'release_bytes=%s' target/release/local-translate
                   flatpak/stage.sh
-            - name: Package plain translate
+                  du -sB1 target assets flatpak/payload
+            - name: Export standalone app
               working-directory: flatpak
               run: |
-                  flatpak-builder --user --disable-download --repo=repo build org.localtranslate.LocalTranslate.json
-                  flatpak build-update-repo repo
+                  flatpak-builder --user --disable-cache --disable-download --repo=repo build org.localtranslate.LocalTranslate.json
+                  du -sB1 .flatpak-builder build repo
+            - name: Create bundle
+              working-directory: flatpak
+              run: |
                   flatpak build-bundle --arch=x86_64 repo Plain-Translate-x86_64.flatpak org.localtranslate.LocalTranslate master
+                  stat -c 'bundle_bytes=%s' Plain-Translate-x86_64.flatpak
+                  df -B1 .
+            - name: Verify installed bundle offline
+              run: flatpak/verify.sh
             - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
               with:
                   name: Plain-Translate-x86_64

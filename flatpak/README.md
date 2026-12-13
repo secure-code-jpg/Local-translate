@@ -5,14 +5,15 @@ Install Freedesktop Platform and SDK 26.08 for x86-64, Flatpak Builder and the R
 ~~~sh
 cargo build --release --offline --locked
 flatpak/stage.sh
-(cd flatpak && flatpak-builder --disable-download --repo=repo build org.localtranslate.LocalTranslate.json)
-flatpak build-update-repo flatpak/repo
+(cd flatpak && flatpak-builder --disable-cache --disable-download --repo=repo build org.localtranslate.LocalTranslate.json)
 flatpak build-bundle --arch=x86_64 flatpak/repo Plain-Translate-x86_64.flatpak org.localtranslate.LocalTranslate master
 flatpak install --user --bundle Plain-Translate-x86_64.flatpak
 flatpak info --user --show-permissions org.localtranslate.LocalTranslate
-flatpak run --user org.localtranslate.LocalTranslate --benchmark cpu
+flatpak run --user org.localtranslate.LocalTranslate --benchmark offline
 flatpak run --user org.localtranslate.LocalTranslate
 ~~~
+
+The manual Flatpak workflow builds the release while preparing the pinned assets and runtime. It verifies the bundle on a clean runner with `flatpak/verify.sh` before upload. This checks installed permissions, model and runtime files, WordNet, direct Dutch to English translation and Dutch to German translation through English with the network disabled. The existing `--benchmark cpu` remains a direct-only timing check.
 
 The stage script verifies the copied Firefox model files and runtime against their SHA-256 manifests. Wayland and DRI support the window and Vulkan rendering. All inference uses the CPU.
 
@@ -20,7 +21,7 @@ The stage script verifies the copied Firefox model files and runtime against the
 
 The public name is plain translate. The existing application ID `org.localtranslate.LocalTranslate` is retained so installed copies can be updated rather than creating a second app.
 
-Publish the rebuilt Flatpak repository, including its generated AppStream branches, to the same remote used by the app store. For a local test remote or after publishing an update, refresh the matching installation's catalogue:
+For repository distribution, run `flatpak build-update-repo flatpak/repo` first. Publish the rebuilt Flatpak repository, including its generated AppStream branches, to the same remote used by the app store. For a local test remote or after publishing an update, refresh the matching installation's catalogue:
 
 ~~~sh
 flatpak update --user --appstream REMOTE_NAME

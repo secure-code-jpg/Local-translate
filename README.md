@@ -22,6 +22,7 @@ cargo run --locked
 
 The preparation scripts fetch and verify pinned resources. After updating a source checkout, rerun `tools/prepare-firefox.sh` to refresh the helper for the current socket protocol and resume any missing model files.
 
+- [Release and Flatpak measurements](docs/performance.md)
 - [UI responsiveness and idle measurements](docs/ui-responsiveness.md)
 - [Model memory and stress testing](docs/model-memory.md)
 - [Translation performance and benchmarks](docs/translation-execution.md)
