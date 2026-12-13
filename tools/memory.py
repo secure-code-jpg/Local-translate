@@ -18,6 +18,7 @@ def run(binary):
     counts = Counter()
     checkpoints = Counter()
     peak_rss = peak_pss = 0
+    cached_ticks = restart_ns = None
     phase = None
     denied = 0
     pending = b""
@@ -51,6 +52,15 @@ def run(binary):
                         helpers=stats["processes"] - 1, seen=len(children),
                         rust_fds=len(list((root / "fd").iterdir())),
                     )
+                    if phase == "cached":
+                        if report["helpers"]:
+                            raise RuntimeError("Cache hit unexpectedly started a helper")
+                        cached_ticks = stats["ticks"]
+                    elif phase == "restarted":
+                        if cached_ticks is None or not restart_ns or report["helpers"] != 1:
+                            raise RuntimeError("Missing post-idle restart")
+                        report["request_ms"] = restart_ns / 1e6
+                        report["cpu_ms"] = (stats["ticks"] - cached_ticks) * 1000 / os.sysconf("SC_CLK_TCK")
                     print(json.dumps(report), flush=True)
                     peak_rss = peak_pss = 0
                     phase = None
@@ -69,6 +79,8 @@ def run(binary):
                     phase = fields[1]
                 if fields[:1] == ["sample"]:
                     counts[fields[1]] += 1
+                    if fields[1] == "restart":
+                        restart_ns = int(fields[2])
         expected = Counter(sentence=100, change=50, maximum=3, cancel=50,
                            recover=1, repeat=1, restart=1)
         expected_checkpoints = Counter(empty=1, sentences=5, switches=5, tabs=5,

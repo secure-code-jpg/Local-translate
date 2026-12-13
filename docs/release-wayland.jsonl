@@ -1,0 +1,26 @@
+{"build": "release-before", "cold": true, "surface_ms": 285.3723990047001, "edit_ms": 296.0568019989296, "edited_surface_ms": 308.88996200519614}
+{"build": "release-before", "cold": false, "surface_ms": 116.94769200403243, "edit_ms": 127.49756200355478, "edited_surface_ms": 141.60257400362752}
+{"build": "release-after", "cold": true, "surface_ms": 198.15405300323619, "edit_ms": 209.42382700013695, "edited_surface_ms": 220.58695000305306}
+{"build": "release-after", "cold": false, "surface_ms": 138.4555309996358, "edit_ms": 149.37864600506146, "edited_surface_ms": 157.30907900433522}
+{"build": "release-after", "cold": true, "surface_ms": 124.09002300410066, "edit_ms": 134.69455700396793, "edited_surface_ms": 143.42333800595952}
+{"build": "release-after", "cold": false, "surface_ms": 152.89652100182138, "edit_ms": 163.46369300299557, "edited_surface_ms": 173.4435249964008}
+{"build": "release-before", "cold": true, "surface_ms": 134.54965600249125, "edit_ms": 145.12957799888682, "edited_surface_ms": 152.51485100452555}
+{"build": "release-before", "cold": false, "surface_ms": 139.46320400282275, "edit_ms": 151.04124500066973, "edited_surface_ms": 163.81668900430668}
+{"build": "release-before", "cold": true, "surface_ms": 145.54819899785798, "edit_ms": 156.5716050026822, "edited_surface_ms": 167.44434399879538}
+{"build": "release-before", "cold": false, "surface_ms": 124.22103199787671, "edit_ms": 134.66575799975544, "edited_surface_ms": 147.1626440034015}
+{"build": "release-after", "cold": true, "surface_ms": 125.20018700161017, "edit_ms": 135.70271999924444, "edited_surface_ms": 144.04379600455286}
+{"build": "release-after", "cold": false, "surface_ms": 127.3076579964254, "edit_ms": 137.80284999666037, "edited_surface_ms": 147.9599779995624}
+{"build": "release-after", "cold": true, "surface_ms": 120.94197600526968, "edit_ms": 132.49698400613852, "edited_surface_ms": 140.42020700435387}
+{"build": "release-after", "cold": false, "surface_ms": 112.36928500147769, "edit_ms": 123.0247099956614, "edited_surface_ms": 131.83172600110993}
+{"build": "release-before", "cold": true, "surface_ms": 123.63626499427482, "edit_ms": 134.18593499955023, "edited_surface_ms": 144.1015599993989}
+{"build": "release-before", "cold": false, "surface_ms": 131.0814370008302, "edit_ms": 141.98846200451953, "edited_surface_ms": 150.3044140044949}
+{"build": "release-before", "cold": true, "surface_ms": 120.15618700388586, "edit_ms": 130.70622300438117, "edited_surface_ms": 138.33169500139775}
+{"build": "release-before", "cold": false, "surface_ms": 113.73006700159749, "edit_ms": 124.15166199934902, "edited_surface_ms": 136.653492001642}
+{"build": "release-after", "cold": true, "surface_ms": 126.44418400304858, "edit_ms": 138.00679800624494, "edited_surface_ms": 147.54551300575258}
+{"build": "release-after", "cold": false, "surface_ms": 123.85619900305755, "edit_ms": 134.55946699832566, "edited_surface_ms": 144.83442100026878}
+{"build": "release-after", "cold": true, "surface_ms": 137.53037300193682, "edit_ms": 148.58435100177303, "edited_surface_ms": 155.81804500106955}
+{"build": "release-after", "cold": false, "surface_ms": 111.78189700149233, "edit_ms": 122.30274600005941, "edited_surface_ms": 130.33027400524588}
+{"build": "release-before", "cold": true, "surface_ms": 124.50647600053344, "edit_ms": 135.72762299736496, "edited_surface_ms": 142.95852900249884}
+{"build": "release-before", "cold": false, "surface_ms": 127.03491099819075, "edit_ms": 137.66536900220672, "edited_surface_ms": 147.5542289990699}
+{"build": "release-before", "elapsed": 61.00573789799819, "cpu_ns": 1738521412, "wait_ns": 96962998, "scheduled": 2945, "all_voluntary": 2603, "main_voluntary": 632, "ui_passes": 122, "commits": 122, "attach": 122, "callback_requests": 244}
+{"build": "release-after", "elapsed": 61.00586471099814, "cpu_ns": 7626075, "wait_ns": 0, "scheduled": 122, "all_voluntary": 122, "main_voluntary": 0, "ui_passes": 0, "commits": 0, "attach": 0, "callback_requests": 0}

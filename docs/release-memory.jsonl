@@ -1,0 +1,30 @@
+{"phase": "empty", "rss": 3632, "pss": 2842, "peak_rss": 3632, "peak_pss": 2842, "helpers": 0, "seen": 0, "rust_fds": 3}
+{"phase": "sentences", "rss": 431940, "pss": 428046, "peak_rss": 431940, "peak_pss": 428046, "helpers": 1, "seen": 1, "rust_fds": 4}
+{"phase": "sentences", "rss": 441684, "pss": 437790, "peak_rss": 441684, "peak_pss": 437790, "helpers": 1, "seen": 1, "rust_fds": 4}
+{"phase": "sentences", "rss": 442968, "pss": 439074, "peak_rss": 442968, "peak_pss": 439074, "helpers": 1, "seen": 1, "rust_fds": 4}
+{"phase": "sentences", "rss": 443364, "pss": 439470, "peak_rss": 443364, "peak_pss": 439470, "helpers": 1, "seen": 1, "rust_fds": 4}
+{"phase": "sentences", "rss": 443420, "pss": 439526, "peak_rss": 443420, "peak_pss": 439526, "helpers": 1, "seen": 1, "rust_fds": 4}
+{"phase": "switches", "rss": 692228, "pss": 688334, "peak_rss": 692228, "peak_pss": 688334, "helpers": 1, "seen": 1, "rust_fds": 4}
+{"phase": "switches", "rss": 692272, "pss": 688378, "peak_rss": 692272, "peak_pss": 688378, "helpers": 1, "seen": 1, "rust_fds": 4}
+{"phase": "switches", "rss": 692292, "pss": 688398, "peak_rss": 692292, "peak_pss": 688398, "helpers": 1, "seen": 1, "rust_fds": 4}
+{"phase": "switches", "rss": 692384, "pss": 688490, "peak_rss": 692384, "peak_pss": 688490, "helpers": 1, "seen": 1, "rust_fds": 4}
+{"phase": "switches", "rss": 692392, "pss": 688498, "peak_rss": 692392, "peak_pss": 688498, "helpers": 1, "seen": 1, "rust_fds": 4}
+{"phase": "tabs", "rss": 702004, "pss": 698099, "peak_rss": 702344, "peak_pss": 698439, "helpers": 1, "seen": 1, "rust_fds": 8}
+{"phase": "tabs", "rss": 702008, "pss": 698103, "peak_rss": 702008, "peak_pss": 698103, "helpers": 1, "seen": 1, "rust_fds": 8}
+{"phase": "tabs", "rss": 702008, "pss": 698103, "peak_rss": 702008, "peak_pss": 698103, "helpers": 1, "seen": 1, "rust_fds": 8}
+{"phase": "tabs", "rss": 702012, "pss": 698107, "peak_rss": 702012, "peak_pss": 698107, "helpers": 1, "seen": 1, "rust_fds": 8}
+{"phase": "tabs", "rss": 702012, "pss": 698107, "peak_rss": 702012, "peak_pss": 698107, "helpers": 1, "seen": 1, "rust_fds": 8}
+{"phase": "maximum", "rss": 717612, "pss": 713707, "peak_rss": 718708, "peak_pss": 714803, "helpers": 1, "seen": 1, "rust_fds": 8}
+{"phase": "maximum", "rss": 718240, "pss": 714335, "peak_rss": 718240, "peak_pss": 714335, "helpers": 1, "seen": 1, "rust_fds": 8}
+{"phase": "maximum", "rss": 718644, "pss": 714739, "peak_rss": 718644, "peak_pss": 714739, "helpers": 1, "seen": 1, "rust_fds": 8}
+{"phase": "canceled", "rss": 13592, "pss": 12779, "peak_rss": 718656, "peak_pss": 714751, "helpers": 0, "seen": 10, "rust_fds": 7}
+{"phase": "canceled", "rss": 13592, "pss": 12779, "peak_rss": 439648, "peak_pss": 435747, "helpers": 0, "seen": 20, "rust_fds": 7}
+{"phase": "canceled", "rss": 13584, "pss": 12771, "peak_rss": 438988, "peak_pss": 435087, "helpers": 0, "seen": 30, "rust_fds": 7}
+{"phase": "canceled", "rss": 13584, "pss": 12771, "peak_rss": 440604, "peak_pss": 436703, "helpers": 0, "seen": 40, "rust_fds": 7}
+{"phase": "canceled", "rss": 13584, "pss": 12771, "peak_rss": 442248, "peak_pss": 438347, "helpers": 0, "seen": 50, "rust_fds": 7}
+{"phase": "recovered", "rss": 631872, "pss": 627971, "peak_rss": 631872, "peak_pss": 627971, "helpers": 1, "seen": 51, "rust_fds": 8}
+{"phase": "idle", "rss": 13584, "pss": 12771, "peak_rss": 631892, "peak_pss": 627993, "helpers": 0, "seen": 51, "rust_fds": 7}
+{"phase": "cached", "rss": 13584, "pss": 12771, "peak_rss": 13584, "peak_pss": 12771, "helpers": 0, "seen": 51, "rust_fds": 7}
+{"phase": "restarted", "rss": 435820, "pss": 431919, "peak_rss": 435820, "peak_pss": 431919, "helpers": 1, "seen": 52, "rust_fds": 8, "request_ms": 1156.59604, "cpu_ms": 1740.0}
+{"phase": "shutdown", "rss": 13600, "pss": 12774, "peak_rss": 437252, "peak_pss": 433351, "helpers": 0, "seen": 52, "rust_fds": 7}
+{"completed": {"sentence": 100, "change": 50, "maximum": 3, "cancel": 50, "recover": 1, "repeat": 1, "restart": 1}, "helpers_seen": 52}
