@@ -1,0 +1,60 @@
+name: Release profile comparison
+on:
+    push:
+        branches: [measure-release-b24d25f]
+permissions:
+    contents: read
+    actions: read
+jobs:
+    compare:
+        strategy:
+            fail-fast: false
+            matrix:
+                profile: [default, opt2, size, thin, one, symbols, combined]
+        runs-on: ubuntu-24.04
+        timeout-minutes: 35
+        steps:
+            - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+              with:
+                  persist-credentials: false
+            - name: Prepare
+              run: |
+                  rustc -V
+                  nproc
+                  cargo fetch --locked --target x86_64-unknown-linux-gnu
+                  tools/prepare-wordnet.sh
+                  sed -i '/ nl-en\//!d' tools/firefox-models.lock
+                  tools/prepare-firefox.sh
+            - name: Compare
+              env:
+                  PROFILE: ${{ matrix.profile }}
+              run: |
+                  case "$PROFILE" in
+                      opt2) export CARGO_PROFILE_RELEASE_OPT_LEVEL=2 ;;
+                      size) export CARGO_PROFILE_RELEASE_OPT_LEVEL=s ;;
+                      thin) export CARGO_PROFILE_RELEASE_LTO=thin ;;
+                      one) export CARGO_PROFILE_RELEASE_CODEGEN_UNITS=1 ;;
+                      symbols) export CARGO_PROFILE_RELEASE_STRIP=symbols ;;
+                      combined) export CARGO_PROFILE_RELEASE_LTO=thin CARGO_PROFILE_RELEASE_CODEGEN_UNITS=1 CARGO_PROFILE_RELEASE_STRIP=symbols CARGO_PROFILE_RELEASE_OPT_LEVEL=3 ;;
+                  esac
+                  /usr/bin/time -f 'compile_s=%e rss_kb=%M' cargo build --locked --release --offline
+                  stat -c 'binary_bytes=%s' target/release/local-translate
+                  du -sb target
+                  for trial in 1 2 3; do target/release/local-translate --benchmark cpu; done
+                  cargo test --locked --offline --release --no-run --message-format=json > test.json
+                  binary=$(jq -r 'select(.profile.test and .executable != null) | .executable' test.json | tail -1)
+                  for trial in 1 2 3 4 5; do
+                      "$binary" --ignored --nocapture --exact dictionary::benchmark::workload
+                      "$binary" --ignored --nocapture --exact translation::benchmark::baseline::layout
+                  done
+            - name: Measure original binary
+              if: matrix.profile == 'default'
+              env:
+                  GH_TOKEN: ${{ github.token }}
+              run: |
+                  sudo apt-get update -qq
+                  sudo apt-get install -y flatpak
+                  gh run download 48961465016 --repo "$GITHUB_REPOSITORY" -n Plain-Translate-x86_64
+                  flatpak install --user --no-deps --no-related --noninteractive --bundle Plain-Translate-x86_64.flatpak
+                  location=$(flatpak info --user --show-location org.localtranslate.LocalTranslate)
+                  stat -c 'original_bytes=%s' "$location/files/bin/local-translate"
