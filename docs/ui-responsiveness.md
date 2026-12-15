@@ -1,5 +1,7 @@
 # UI responsiveness and idle usage
 
+The measurements below are historical Vulkan-build results. The CPU-only Wayland backend requires a fresh idle, input-latency and resource comparison before these figures can be used for the new build.
+
 ## Idle window
 
 Measured on 2026-12-12 against Step 3 (`32c9b7d`) using the [baseline
