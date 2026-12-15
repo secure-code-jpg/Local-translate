@@ -7,8 +7,11 @@ app=org.localtranslate.LocalTranslate
 flatpak install --user --noninteractive --no-deps --no-related --bundle flatpak/Plain-Translate-x86_64.flatpak
 permissions=$(flatpak info --user --show-permissions "$app")
 printf '%s\n' "$permissions"
-diff -u <(printf '%s\n' '[Context]' 'sockets=wayland;' 'devices=dri;' | sort) \
+diff -u <(printf '%s\n' '[Context]' 'sockets=wayland;' | sort) \
     <(printf '%s\n' "$permissions" | sed '/^$/d' | sort)
+
+# Verify the effective installed sandbox does not expose DRM device nodes.
+flatpak run --user --command=sh "$app" -c 'test ! -e /dev/dri'
 
 files=$(flatpak info --user --show-location "$app")/files
 du -sb "$files"
