@@ -15,7 +15,7 @@ flatpak run --user org.localtranslate.LocalTranslate
 
 The manual Flatpak workflow builds the release while preparing the pinned assets and runtime. It verifies the bundle on a clean runner with `flatpak/verify.sh` before upload. This checks installed permissions, model and runtime files, WordNet, direct Dutch to English translation and Dutch to German translation through English with the network disabled. The existing `--benchmark cpu` remains a direct-only timing check.
 
-The stage script verifies the copied Firefox model files and runtime against their SHA-256 manifests. Wayland and DRI support the window and Vulkan rendering. All inference uses the CPU.
+The stage script verifies the copied Firefox model files and runtime against their SHA-256 manifests. The window uses Wayland shared-memory buffers and CPU rendering. Inference also uses the CPU. No DRI permission is requested.
 
 ## Refresh the app store listing
 
@@ -32,7 +32,7 @@ Replace REMOTE_NAME with the configured remote name. Omit `--user` for a system 
 
 ## Check the installed desktop app
 
-Run the installed app in a Wayland session with a hardware Vulkan adapter. Open both tabs and confirm that the installed permission report and the running sandbox metadata show only Wayland and DRI under `[Context]`.
+Run the installed app in a Wayland session, including on a system without a GPU available to the app. Open both tabs and confirm that the installed permission report and running sandbox metadata show only Wayland under `[Context]`. Confirm that `/dev/dri` is absent inside the sandbox. Test clipboard operations, keyboard navigation, accessibility, mixed-script text, HiDPI, resizing and minimisation.
 
 - In Translator, translate a short English sentence to German and back. Check that the device status reflects the active inference device. Start a longer translation, cancel after output appears, and rerun the short sentence to check that the earlier result is unchanged.
 - In Dictionary, try a normal entry, an inflected form and an unknown word. Check that the tab displays definitions or a clear empty state and that text can be selected and copied. Try switching tabs during translation.
