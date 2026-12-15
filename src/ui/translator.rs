@@ -1,6 +1,5 @@
 use std::sync::Arc;
 
-use eframe::egui;
 
 use crate::languages::{DUTCH, ENGLISH, LANGUAGES, Language};
 use crate::translation::{self, Job, State, Worker};
