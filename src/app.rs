@@ -1,5 +1,3 @@
-use eframe::egui;
-
 use crate::ui::{Dictionary, Translator};
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
@@ -17,14 +15,8 @@ pub struct LocalTranslate {
     dictionary: Dictionary,
 }
 
-impl eframe::App for LocalTranslate {
-    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
-        self.show(ui);
-    }
-}
-
 impl LocalTranslate {
-    fn show(&mut self, ui: &mut egui::Ui) {
+    pub(crate) fn show(&mut self, ui: &mut egui::Ui) {
         let (now, has_input) = ui.input(|input| (input.time, !input.events.is_empty()));
         if has_input {
             self.last_input = now;
