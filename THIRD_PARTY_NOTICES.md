@@ -4,5 +4,6 @@
 - [Bergamot Translator](https://github.com/browsermt/bergamot-translator) is distributed under MPL-2.0. The app uses the WebAssembly worker from @browsermt/bergamot-translator 0.4.9. See firefox/MPL-2.0.
 - [Node.js 24.22.3](https://github.com/nodejs/node/tree/v24.22.3) hosts the worker. See firefox/NODE-LICENSE for Node.js and bundled dependency notices.
 - Open English WordNet 2025 is licensed under CC BY 4.0. See wordnet-2025/NOTICE.txt and wordnet-2025/LICENSE.md. Preserve the dataset notices in any converted index distribution. [Open English WordNet downloads](https://en-word.net/downloads)
-- egui, eframe and egui-winit are licensed under MIT or Apache-2.0. The vendored egui-winit source includes both license texts and a manifest patch for Linux Wayland features. [egui](https://github.com/emilk/egui)
-- wgpu is licensed under MIT or Apache-2.0. [wgpu](https://github.com/gfx-rs/wgpu)
+- egui, egui-winit and egui_system_font_provider are licensed under MIT or Apache-2.0. The vendored egui-winit source includes both license texts and a manifest patch for Linux Wayland features. [egui](https://github.com/emilk/egui)
+- winit and softbuffer are licensed under MIT or Apache-2.0. [winit](https://github.com/rust-windowing/winit) · [softbuffer](https://github.com/rust-windowing/softbuffer)
+- The CPU rasterizer in src/render.rs is adapted from [Plain RSS](https://github.com/secure-code-jpg/rss-rust), under GPL-3.0-only. Its license is preserved in licenses/Plain-RSS-GPL-3.0.txt; the combined program is distributed subject to the GPLv3/AGPLv3 combination provisions.
