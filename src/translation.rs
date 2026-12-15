@@ -22,7 +22,7 @@ const MAX_SEGMENT_BYTES: usize = 2048;
 const MAX_SEGMENT_OUTPUT: usize = 32 * 1024;
 const MAX_OUTPUT: usize = 128 * 1024;
 const MAX_RECENT_RESULTS: usize = 4;
-const PROGRESS_INTERVAL: Duration = Duration::from_millis(100);
+const PROGRESS_INTERVAL: Duration = Duration::from_millis(500);
 const MODEL_IDLE_TIMEOUT: Duration = Duration::from_secs(60);
 const MARKERS: &[&str] = &["<｜", "<think", "</think", "<|", "[INST]", "[/INST]"];
 

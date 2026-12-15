@@ -85,7 +85,7 @@ editor across narrow and wide sizes, mixed scripts and edits.
   Clicking a suggestion restores focus and sets an empty selection at the
   end of the new text, using character offsets.
 - A worker publishes the first partial output immediately and subsequent
-  partials at most once per 100 ms. Final results bypass the limit.
+  partials at most once per 500 ms (2 Hz). Final results bypass the limit.
   The reply socket blocks until data, shutdown or the original 30-second
   segment deadline. Cancellation shuts down the active exchange.
 - In three Wayland runs the app received a close command on the first
