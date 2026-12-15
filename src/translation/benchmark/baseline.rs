@@ -144,7 +144,6 @@ fn dictionary() -> io::Result<()> {
 #[test]
 #[ignore = "headless startup measurement"]
 fn layout() {
-    use eframe::egui;
 
     let start = Instant::now();
     let context = egui::Context::default();
@@ -170,7 +169,6 @@ fn layout() {
 #[ignore = "long-running memory stress test, run separately with tools/memory.py"]
 fn memory_stress() -> io::Result<()> {
     use crate::ui::{Dictionary, Translator};
-    use eframe::egui;
 
     let context = egui::Context::default();
     let mut dictionary = Dictionary::default();
