@@ -9,7 +9,6 @@ use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
-use eframe::egui;
 mod firefox;
 use crate::languages::Language;
 use firefox::{Engine, Route};
