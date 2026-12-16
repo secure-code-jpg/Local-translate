@@ -1,10 +1,5 @@
 //! Single-window egui integration using only Wayland shared-memory buffers.
-use std::{
-    error::Error,
-    num::NonZeroU32,
-    sync::Arc,
-    time::Instant,
-};
+use std::{error::Error, num::NonZeroU32, sync::Arc, time::Instant};
 
 use egui_winit::accesskit_winit;
 use winit::{
@@ -45,14 +40,16 @@ impl Display {
         context: &egui::Context,
         proxy: EventLoopProxy<Event>,
     ) -> Result<Self> {
-        let window = Arc::new(event_loop.create_window(
-            Window::default_attributes()
-                .with_title(TITLE)
-                .with_name(APP_ID, "")
-                .with_inner_size(LogicalSize::new(920.0, 620.0))
-                .with_min_inner_size(LogicalSize::new(540.0, 360.0))
-                .with_visible(false),
-        )?);
+        let window = Arc::new(
+            event_loop.create_window(
+                Window::default_attributes()
+                    .with_title(TITLE)
+                    .with_name(APP_ID, "")
+                    .with_inner_size(LogicalSize::new(920.0, 620.0))
+                    .with_min_inner_size(LogicalSize::new(540.0, 360.0))
+                    .with_visible(false),
+            )?,
+        );
         let buffer_context = softbuffer::Context::new(window.clone())?;
         let surface = softbuffer::Surface::new(&buffer_context, window.clone())?;
         let mut input = egui_winit::State::new(
@@ -90,12 +87,21 @@ impl Display {
             return Ok(());
         };
         if u64::from(size.width) * u64::from(size.height) > 16_777_216 {
-            return Err(std::io::Error::other("Window is too large to render").into());
+            // Keep the last frame and unsaved text until a smaller resize.
+            // Discard queued input while the user cannot see its effects.
+            let _ = self.input.take_egui_input(&self.window);
+            return Ok(());
         }
         let context = self.input.egui_ctx().clone();
-        let info = self.input.egui_input_mut().viewports.entry(egui::ViewportId::ROOT).or_default();
+        let info = self
+            .input
+            .egui_input_mut()
+            .viewports
+            .entry(egui::ViewportId::ROOT)
+            .or_default();
         egui_winit::update_viewport_info(info, &context, &self.window, false);
-        let mut output = context.run_ui(self.input.take_egui_input(&self.window), |ui| app.show(ui));
+        let mut output =
+            context.run_ui(self.input.take_egui_input(&self.window), |ui| app.show(ui));
         self.input.handle_platform_output_with_event_loop(
             &self.window,
             event_loop,
@@ -108,7 +114,10 @@ impl Display {
                         if let Some(text) = self.input.clipboard_text() {
                             let text = text.replace("\r\n", "\n");
                             if !text.is_empty() {
-                                self.input.egui_input_mut().events.push(egui::Event::Paste(text));
+                                self.input
+                                    .egui_input_mut()
+                                    .events
+                                    .push(egui::Event::Paste(text));
                                 self.window.request_redraw();
                             }
                         }
@@ -173,7 +182,9 @@ impl ApplicationHandler<Event> for Desktop {
                 self.deadline = Some(self.deadline.map_or(deadline, |other| other.min(deadline)));
             }
             Event::Accessibility(event) => {
-                let Some(display) = self.display.as_mut() else { return };
+                let Some(display) = self.display.as_mut() else {
+                    return;
+                };
                 if event.window_id != display.window.id() {
                     return;
                 }
@@ -211,7 +222,9 @@ impl ApplicationHandler<Event> for Desktop {
     }
 
     fn window_event(&mut self, event_loop: &ActiveEventLoop, id: WindowId, event: WindowEvent) {
-        let Some(display) = self.display.as_mut() else { return };
+        let Some(display) = self.display.as_mut() else {
+            return;
+        };
         if id != display.window.id() {
             return;
         }
@@ -226,7 +239,10 @@ impl ApplicationHandler<Event> for Desktop {
             if let WindowEvent::Occluded(occluded) = &event {
                 display.occluded = *occluded;
             }
-            if display.input.on_window_event(&display.window, &event).repaint
+            if display
+                .input
+                .on_window_event(&display.window, &event)
+                .repaint
                 || matches!(
                     event,
                     WindowEvent::Occluded(false)
@@ -247,7 +263,9 @@ pub(crate) fn run() -> Result<()> {
     let proxy = event_loop.create_proxy();
     let context = egui::Context::default();
     context.set_theme(egui::ThemePreference::System);
-    context.add_font_provider(Arc::new(egui_system_font_provider::SystemFontProvider::new()));
+    context.add_font_provider(Arc::new(
+        egui_system_font_provider::SystemFontProvider::new(),
+    ));
     let repaint_proxy = proxy.clone();
     context.set_request_repaint_callback(move |request| {
         if let Some(deadline) = Instant::now().checked_add(request.delay) {

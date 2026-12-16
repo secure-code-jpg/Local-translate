@@ -24,7 +24,8 @@ impl Painter {
                         let [width, height] = image.resolution();
                         let stride = texture.resolution()[0];
                         if x.checked_add(width).is_some_and(|end| end <= stride)
-                            && y.checked_add(height).is_some_and(|end| end <= texture.resolution()[1])
+                            && y.checked_add(height)
+                                .is_some_and(|end| end <= texture.resolution()[1])
                         {
                             for row in 0..height {
                                 let destination = (y + row) * stride + x;
@@ -115,6 +116,7 @@ fn paint_mesh(
 #[derive(Clone, Copy)]
 struct Edge {
     from: Pos2,
+    to: Pos2,
     dx: f32,
     dy: f32,
     inclusive: bool,
@@ -125,6 +127,7 @@ impl Edge {
         let (dx, dy) = (to.x - from.x, to.y - from.y);
         Self {
             from,
+            to,
             dx,
             dy,
             inclusive: dy < 0.0 || (dy == 0.0 && dx > 0.0),
@@ -164,6 +167,21 @@ fn paint_triangle(
     let colors = [a.color.to_array(), b.color.to_array(), c.color.to_array()];
     let flat_color = (a.color == b.color && b.color == c.color).then_some(colors[0]);
     let flat_sample = (a.uv == b.uv && b.uv == c.uv).then(|| sample(texture, a.uv));
+
+    // Panels and editor backgrounds cover most pixels. Write opaque spans
+    // directly without sampling, blending or reading the previous frame.
+    if let (Some(color), Some([255, 255, 255, 255])) = (flat_color, flat_sample)
+        && color[3] == 255
+    {
+        let pixel = rgb(color);
+        for y in y0..y1 {
+            let [start, end] = span(&edges, y, x0, x1);
+            if start < end {
+                target[y * width + start..y * width + end].fill(pixel);
+            }
+        }
+        return;
+    }
 
     for y in y0..y1 {
         let row = &mut target[y * width + x0..y * width + x1];
@@ -206,6 +224,37 @@ fn paint_triangle(
     }
 }
 
+// Intersect a pixel-center scanline with a positively wound triangle.
+// Always interpolate from the upper endpoint so shared edges round alike.
+// The top and left edges are inclusive, the bottom and right exclusive.
+fn span(edges: &[Edge; 3], y: usize, mut left: usize, mut right: usize) -> [usize; 2] {
+    let center = y as f32 + 0.5;
+    let mut crossings = 0;
+    for edge in edges {
+        let (top, bottom) = if edge.dy < 0.0 {
+            (edge.to, edge.from)
+        } else {
+            (edge.from, edge.to)
+        };
+        if center < top.y || center >= bottom.y {
+            continue;
+        }
+        crossings += 1;
+        let x = top.x + (center - top.y) * (bottom.x - top.x) / (bottom.y - top.y);
+        let boundary = (x - 0.5).ceil() as usize;
+        if edge.dy < 0.0 {
+            left = left.max(boundary);
+        } else {
+            right = right.min(boundary);
+        }
+    }
+    if crossings == 2 {
+        [left, right]
+    } else {
+        [0, 0]
+    }
+}
+
 fn sample(texture: &ColorImage, uv: Pos2) -> [u8; 4] {
     let [width, height] = texture.resolution();
     let x = ((uv.x * width as f32) as usize).min(width - 1);
@@ -237,6 +286,25 @@ fn blend([red, green, blue, alpha]: [u8; 4], destination: u32) -> u32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn opaque_spans_match_pixel_coverage() {
+        let a = egui::pos2(-1.5, 0.5);
+        let b = egui::pos2(8.5, 0.5);
+        let c = egui::pos2(8.5, 10.5);
+        let d = egui::pos2(-1.5, 10.5);
+        for [p, q, r] in [[a, b, c], [c, d, a], [a, b, egui::pos2(3.25, 7.75)]] {
+            let edges = [Edge::new(p, q), Edge::new(q, r), Edge::new(r, p)];
+            for y in 0..12 {
+                let [left, right] = span(&edges, y, 1, 8);
+                for x in 0..10 {
+                    let center = egui::pos2(x as f32 + 0.5, y as f32 + 0.5);
+                    let covered = edges.iter().all(|edge| edge.contains(edge.at(center)));
+                    assert_eq!((left..right).contains(&x), covered && (1..8).contains(&x));
+                }
+            }
+        }
+    }
 
     #[test]
     fn empty_scene_clears_to_background() {

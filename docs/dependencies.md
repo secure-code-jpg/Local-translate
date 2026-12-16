@@ -1,6 +1,6 @@
 # Dependency verification
 
-The candidate versions were checked against Linux x86-64 on 2026-12-03.
+The tables and audits preceding the Desktop build section describe earlier prototypes. The candidate versions were checked against Linux x86-64 on 2026-12-03.
 
 | Component | Pin | Evidence |
 | --- | --- | --- |
@@ -65,8 +65,8 @@ Epaint 0.38.0 includes HarfRust shaping and preserves grapheme clusters in font 
 
 ## Desktop build
 
-The desktop crate pins eframe 0.38.0 and wgpu 30.0.2. The local egui-winit patch changes only the upstream Cargo manifest. It selects the Linux AT-SPI features on AccessKit explicitly and retains Smithay for text clipboard support. The source matches egui commit \`21a8dcf42b84f2e8cbdcfd8b2b414488535d0d67\`. The unmodified egui-winit crate checksum was \`716ad746afba4b2d6ce5983692f33289f0b2d262fcf9a6ba08f10a420c0aa8bf\`. [Pinned egui source](https://github.com/emilk/egui/tree/21a8dcf42b84f2e8cbdcfd8b2b414488535d0d67/crates/egui-winit)
+The desktop crate pins egui and egui-winit 0.38.0, winit 0.30.13 and softbuffer 0.4.8. The local egui-winit patch changes only the upstream Cargo manifest. It selects the Linux AT-SPI features on AccessKit explicitly and retains Smithay for text clipboard support. The source matches egui commit \`21a8dcf42b84f2e8cbdcfd8b2b414488535d0d67\`. The unmodified egui-winit crate checksum was \`716ad746afba4b2d6ce5983692f33289f0b2d262fcf9a6ba08f10a420c0aa8bf\`. [Pinned egui source](https://github.com/emilk/egui/tree/21a8dcf42b84f2e8cbdcfd8b2b414488535d0d67/crates/egui-winit)
 
-The adapter selector requires a Vulkan integrated or discrete GPU. The desktop code uses its own compositor icon and omits image clipboard support. Stock eframe still compiles PNG support for its native icon API. Removing that remaining codec is a separate dependency task.
+The CPU renderer presents shared-memory buffers over Wayland. The Flatpak requests only the Wayland socket.
 
 The desktop lockfile scan reported three unmaintained-package advisories in the accessibility stack. The notices cover zvariant, zbus_names and zvariant_derive. The registry had no newer releases at the time of this check. Review the AccessKit dependency chain again before release. [RUSTSEC-2026-0370](https://rustsec.org/advisories/RUSTSEC-2026-0370.html) · [RUSTSEC-2026-0371](https://rustsec.org/advisories/RUSTSEC-2026-0371.html) · [RUSTSEC-2026-0372](https://rustsec.org/advisories/RUSTSEC-2026-0372.html)
