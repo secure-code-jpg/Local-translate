@@ -10,7 +10,7 @@ The app supports 31 languages. It uses a direct model for English in either dire
 
 ## Build on x86-64 Linux
 
-Use Rust 1.96 or newer. The desktop uses Wayland and Vulkan for rendering. Translation runs offline in a local Bergamot WebAssembly worker hosted by a bundled Node.js executable. Preparing all 60 directions requires approximately 2.2 GiB of disk space plus the Rust build and WordNet.
+Use Rust 1.96 or newer. The desktop uses egui with a CPU rasterizer and Wayland shared-memory presentation. It needs no Vulkan, OpenGL or DRI access. Translation runs offline in a local Bergamot WebAssembly worker hosted by a bundled Node.js executable. Preparing all 60 directions requires approximately 2.2 GiB of disk space plus the Rust build and WordNet.
 
 ~~~sh
 tools/prepare-wordnet.sh

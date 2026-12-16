@@ -5,8 +5,7 @@ pub use dictionary::Dictionary;
 pub use translator::Translator;
 
 #[cfg(test)]
-fn measure_typing(word: &str, mut render: impl FnMut(eframe::egui::Event)) {
-    use eframe::egui;
+fn measure_typing(word: &str, mut render: impl FnMut(egui::Event)) {
     use std::time::Instant;
     let mut times = Vec::new();
     for round in 0..50 {

@@ -5,8 +5,7 @@
   "sdk": "org.freedesktop.Sdk",
   "command": "local-translate",
   "finish-args": [
-    "--socket=wayland",
-    "--device=dri"
+    "--socket=wayland"
   ],
   "build-options": {"strip": true},
   "modules": [

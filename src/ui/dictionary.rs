@@ -3,7 +3,6 @@ use std::io;
 use std::sync::mpsc::{self, Receiver, SyncSender, TryRecvError};
 use std::thread;
 
-use eframe::egui;
 use egui::text::{CCursor, CCursorRange};
 
 use crate::dictionary::{MAX_QUERY_BYTES, Meaning, WordNet};
