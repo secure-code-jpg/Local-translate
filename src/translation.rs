@@ -28,8 +28,8 @@ const MARKERS: &[&str] = &["<｜", "<think", "</think", "<|", "[INST]", "[/INST]
 #[cfg_attr(test, derive(Debug))]
 pub enum State {
     Loading,
-    Running { partial: String },
-    Done { text: String },
+    Running { partial: Arc<str> },
+    Done { text: Arc<str> },
     Failed(&'static str),
     Canceled,
 }
@@ -87,7 +87,7 @@ impl Job {
             .unwrap_or_else(|error| error.into_inner())
             .replace(state);
         if previous.is_none() {
-            self.repaint.request_repaint();
+            crate::ui::repaint_for_worker(&self.repaint);
         }
     }
 
@@ -102,9 +102,9 @@ impl Job {
 
 #[derive(PartialEq, Eq)]
 struct Input {
-    text: String,
     source: Language,
     target: Language,
+    text: String,
 }
 
 struct TranslatedSegment {
@@ -114,7 +114,8 @@ struct TranslatedSegment {
 
 struct CachedTranslation {
     input: Input,
-    text: String,
+    // The history and the read-only output panel share the finished text.
+    text: Arc<str>,
     segments: Vec<TranslatedSegment>,
 }
 
@@ -193,7 +194,7 @@ impl Worker {
                         && let Some(result) = recent_results.remove(position)
                     {
                         job.finish(State::Done {
-                            text: result.text.clone(),
+                            text: Arc::clone(&result.text),
                         });
                         recent_results.push_front(result);
                         continue;
@@ -229,7 +230,7 @@ impl Worker {
                                     last_partial = Some(Instant::now());
                                 }
                                 job.publish(State::Running {
-                                    partial: partial.to_owned(),
+                                    partial: Arc::from(partial),
                                 });
                             }
                             engine.translate(route, segment, &job)
@@ -237,7 +238,7 @@ impl Worker {
                     match result {
                         Ok(result) if !job.is_canceled() => {
                             let state = State::Done {
-                                text: result.text.clone(),
+                                text: Arc::clone(&result.text),
                             };
                             if recent_results.len() == MAX_RECENT_RESULTS {
                                 recent_results.pop_back();
@@ -455,7 +456,7 @@ fn translate_request(
     }
     Ok(CachedTranslation {
         input,
-        text: output,
+        text: output.into(),
         segments: translated_segments,
     })
 }
@@ -585,14 +586,14 @@ mod tests {
                 Ok("How much is it?".to_owned())
             })?;
         assert_eq!(
-            combined.text,
+            combined.text.as_ref(),
             format!("See you tomorrow!{gap}How much is it?")
         );
         recent.push_front(combined);
         let extracted = translate_request(input(last, ENGLISH), &job, &recent, |_, _| {
             panic!("a previously translated segment should not invoke the engine")
         })?;
-        assert_eq!(extracted.text, "How much is it?");
+        assert_eq!(extracted.text.as_ref(), "How much is it?");
         for changed in [input(last, GERMAN), input("Wat kost het!", ENGLISH)] {
             let result =
                 translate_request(changed, &job, &recent, |_, _| Err(State::Failed("miss")));
@@ -794,7 +795,8 @@ mod tests {
         let mut repeats = Vec::new();
         for _ in 0..5 {
             let started = Instant::now();
-            assert_eq!(translate("  Tot morgen.\n", DUTCH, ENGLISH)?, short);
+            let repeated = translate("  Tot morgen.\n", DUTCH, ENGLISH)?;
+            assert!(Arc::ptr_eq(&repeated, &short));
             repeats.push(started.elapsed());
         }
         repeats.sort_unstable();

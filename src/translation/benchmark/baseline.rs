@@ -1,6 +1,7 @@
 //! Headless release measurements driven by tools/baseline.py.
 
 use std::io;
+use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -27,7 +28,7 @@ fn passage(lines: usize, first: usize) -> String {
     text
 }
 
-fn request(worker: &Worker, target: Language, name: &str, source: &str) -> io::Result<String> {
+fn request(worker: &Worker, target: Language, name: &str, source: &str) -> io::Result<Arc<str>> {
     let words = source.split_whitespace().count();
     let start = Instant::now();
     let job = worker
@@ -54,7 +55,7 @@ fn request(worker: &Worker, target: Language, name: &str, source: &str) -> io::R
                     canceled.ok_or_else(|| io::Error::other("unexpected cancellation"))?,
                     0,
                 );
-                return Ok(String::new());
+                return Ok(Arc::default());
             }
             Some(State::Failed(reason)) => return Err(io::Error::other(reason)),
             _ => {}
@@ -144,7 +145,6 @@ fn dictionary() -> io::Result<()> {
 #[test]
 #[ignore = "headless startup measurement"]
 fn layout() {
-
     let start = Instant::now();
     let context = egui::Context::default();
     let mut translator = crate::ui::Translator::default();

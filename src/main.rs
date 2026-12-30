@@ -6,8 +6,8 @@ compile_error!("plain translate requires Linux and Wayland.");
 mod app;
 mod desktop;
 mod dictionary;
-mod render;
 mod languages;
+mod render;
 mod translation;
 mod ui;
 

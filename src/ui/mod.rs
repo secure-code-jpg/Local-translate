@@ -4,6 +4,12 @@ mod translator;
 pub use dictionary::Dictionary;
 pub use translator::Translator;
 
+pub(crate) fn repaint_for_worker(context: &egui::Context) {
+    // The result is ready before we wake the window. A zero delay would also
+    // schedule a second pass in egui 0.38.
+    context.request_repaint_after_for(std::time::Duration::from_micros(1), egui::ViewportId::ROOT);
+}
+
 #[cfg(test)]
 fn measure_typing(word: &str, mut render: impl FnMut(egui::Event)) {
     use std::time::Instant;
