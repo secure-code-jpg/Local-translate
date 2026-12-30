@@ -14,19 +14,19 @@ pub struct Painter {
 }
 
 impl Painter {
-    pub fn update_textures(&mut self, delta: &TexturesDelta) {
-        for (id, changes) in &delta.set {
+    pub fn update_textures(&mut self, delta: &mut TexturesDelta) {
+        for (id, changes) in delta.set.drain() {
             for change in changes {
-                let ImageData::Color(image) = &change.image;
+                let ImageData::Color(image) = change.image;
                 if let Some([x, y]) = change.pos {
-                    if let Some(texture) = self.textures.get_mut(id) {
-                        let texture = Arc::make_mut(texture);
+                    if let Some(texture) = self.textures.get_mut(&id) {
                         let [width, height] = image.resolution();
                         let stride = texture.resolution()[0];
                         if x.checked_add(width).is_some_and(|end| end <= stride)
                             && y.checked_add(height)
                                 .is_some_and(|end| end <= texture.resolution()[1])
                         {
+                            let texture = Arc::make_mut(texture);
                             for row in 0..height {
                                 let destination = (y + row) * stride + x;
                                 let source = row * width;
@@ -36,15 +36,15 @@ impl Painter {
                         }
                     }
                 } else {
-                    self.textures.insert(*id, image.clone());
+                    self.textures.insert(id, image);
                 }
             }
         }
     }
 
-    pub fn free_textures(&mut self, delta: &TexturesDelta) {
-        for id in &delta.free {
-            self.textures.remove(id);
+    pub fn free_textures(&mut self, delta: &mut TexturesDelta) {
+        for id in delta.free.drain() {
+            self.textures.remove(&id);
         }
     }
 
@@ -56,7 +56,7 @@ impl Painter {
         primitives: &[ClippedPrimitive],
         scale: f32,
     ) {
-        if width == 0 || target.is_empty() || target.len() % width != 0 {
+        if width == 0 || target.is_empty() || !target.len().is_multiple_of(width) {
             return;
         }
         target.fill(rgb(background.to_array()));
@@ -286,6 +286,21 @@ fn blend([red, green, blue, alpha]: [u8; 4], destination: u32) -> u32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn first_frame_consumes_font_texture_updates() {
+        let mut painter = Painter::default();
+        let mut frame = egui::Context::default().run_ui(Default::default(), |ui| {
+            ui.label("Translate");
+        });
+        let delta = &mut frame.textures_delta;
+        painter.update_textures(delta);
+        assert!(painter.textures.contains_key(&TextureId::default()));
+        delta.free(TextureId::default());
+        painter.free_textures(delta);
+        assert!(delta.is_empty());
+        assert!(painter.textures.is_empty());
+    }
 
     #[test]
     fn opaque_spans_match_pixel_coverage() {

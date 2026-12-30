@@ -92,6 +92,10 @@ impl Display {
             let _ = self.input.take_egui_input(&self.window);
             return Ok(());
         }
+        // Acquire the buffer before egui produces texture changes. Even a failed
+        // resize or presentation must not drop unapplied changes.
+        self.surface.resize(width, height)?;
+        let mut buffer = self.surface.buffer_mut()?;
         let context = self.input.egui_ctx().clone();
         let info = self
             .input
@@ -111,15 +115,17 @@ impl Display {
             for command in std::mem::take(&mut root.commands) {
                 match command {
                     egui::ViewportCommand::RequestPaste => {
-                        if let Some(text) = self.input.clipboard_text() {
-                            let text = text.replace("\r\n", "\n");
-                            if !text.is_empty() {
-                                self.input
-                                    .egui_input_mut()
-                                    .events
-                                    .push(egui::Event::Paste(text));
-                                self.window.request_redraw();
+                        if let Some(mut text) = self.input.clipboard_text()
+                            && !text.is_empty()
+                        {
+                            if text.contains("\r\n") {
+                                text = text.replace("\r\n", "\n");
                             }
+                            self.input
+                                .egui_input_mut()
+                                .events
+                                .push(egui::Event::Paste(text));
+                            self.window.request_redraw();
                         }
                     }
                     egui::ViewportCommand::RequestCopy => {
@@ -135,10 +141,8 @@ impl Display {
                 }
             }
         }
-        self.painter.update_textures(&output.textures_delta);
+        self.painter.update_textures(&mut output.textures_delta);
         let primitives = context.tessellate(output.shapes, output.pixels_per_point);
-        self.surface.resize(width, height)?;
-        let mut buffer = self.surface.buffer_mut()?;
         let background = context.global_style().visuals.panel_fill;
         self.painter.paint(
             &mut buffer,
@@ -147,9 +151,9 @@ impl Display {
             &primitives,
             output.pixels_per_point,
         );
+        self.painter.free_textures(&mut output.textures_delta);
         self.window.pre_present_notify();
         buffer.present()?;
-        self.painter.free_textures(&output.textures_delta);
         Ok(())
     }
 }
@@ -239,7 +243,7 @@ impl ApplicationHandler<Event> for Desktop {
             if let WindowEvent::Occluded(occluded) = &event {
                 display.occluded = *occluded;
             }
-            if display
+            let repaint = display
                 .input
                 .on_window_event(&display.window, &event)
                 .repaint
@@ -248,11 +252,9 @@ impl ApplicationHandler<Event> for Desktop {
                     WindowEvent::Occluded(false)
                         | WindowEvent::Resized(_)
                         | WindowEvent::ScaleFactorChanged { .. }
-                )
-            {
-                if display.visible() {
-                    display.window.request_redraw();
-                }
+                );
+            if repaint && display.visible() {
+                display.window.request_redraw();
             }
         }
     }

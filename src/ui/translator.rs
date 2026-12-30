@@ -1,6 +1,5 @@
 use std::sync::Arc;
 
-
 use crate::languages::{DUTCH, ENGLISH, LANGUAGES, Language};
 use crate::translation::{self, Job, State, Worker};
 
@@ -12,7 +11,7 @@ pub struct Translator {
     source_width: Option<f32>,
     output_width: Option<f32>,
     source: String,
-    translation: String,
+    translation: Arc<str>,
     worker: Option<Worker>,
     active: Option<Arc<Job>>,
     status: &'static str,
@@ -28,7 +27,7 @@ impl Default for Translator {
             source_width: None,
             output_width: None,
             source: String::new(),
-            translation: String::new(),
+            translation: Arc::default(),
             worker: None,
             active: None,
             status: "Ready",
@@ -150,7 +149,7 @@ impl Translator {
             text_panel(
                 output,
                 "translated-text",
-                &mut self.translation.as_str(),
+                &mut self.translation.as_ref(),
                 panel_height,
                 &mut self.output_width,
             )
@@ -160,7 +159,7 @@ impl Translator {
                     .add_enabled(!self.translation.is_empty(), egui::Button::new("Copy"))
                     .clicked()
                 {
-                    ui.ctx().copy_text(self.translation.clone());
+                    ui.ctx().copy_text(self.translation.to_string());
                 }
             });
         });
@@ -193,7 +192,7 @@ impl Translator {
             match worker.start(&self.source, self.source_language, self.target_language) {
                 Ok(job) => {
                     self.active = Some(job);
-                    self.translation.clear();
+                    self.translation = Arc::default();
                     self.status = "Waiting for the translator…";
                     context.request_repaint();
                 }
@@ -218,7 +217,7 @@ impl Translator {
                 self.active = None;
             }
             State::Failed(message) => {
-                self.translation.clear();
+                self.translation = Arc::default();
                 self.status = message;
                 self.active = None;
             }
@@ -231,7 +230,7 @@ impl Translator {
 
     fn invalidate(&mut self) {
         self.cancel_active();
-        self.translation.clear();
+        self.translation = Arc::default();
         self.status = "Ready";
     }
 
@@ -252,7 +251,10 @@ impl Translator {
         if self.active.is_some() || self.translation.is_empty() {
             self.invalidate();
         } else {
-            std::mem::swap(&mut self.source, &mut self.translation);
+            // Only the source is editable. Reuse its buffer for the swapped text.
+            let output = std::mem::replace(&mut self.translation, Arc::from(self.source.as_str()));
+            self.source.clear();
+            self.source.push_str(&output);
             self.status = "Ready";
         }
     }
@@ -409,7 +411,7 @@ mod tests {
         })?);
         translator.source.push_str("Een lange zin.");
         translator.start(&context);
-        translator.translation.push_str("A long");
+        translator.translation = "A long".into();
 
         let frame = context.run_ui(
             egui::RawInput {
@@ -439,7 +441,7 @@ mod tests {
         frame.drop_without_applying_deltas();
         assert!(translator.active.is_none());
         assert_eq!(translator.source, "Een lange zin.");
-        assert_eq!(translator.translation, "A long");
+        assert_eq!(translator.translation.as_ref(), "A long");
         assert_eq!(translator.status, "Translation stopped.");
         drop(resume);
         Ok(())
@@ -605,6 +607,14 @@ mod tests {
         assert_eq!(translator.target_language, DUTCH);
         assert_eq!(translator.source, "Text to retain");
         assert!(translator.translation.is_empty());
+
+        translator.translation = "Te bewaren tekst".into();
+        let cached = Arc::clone(&translator.translation);
+        translator.swap();
+        assert_eq!(translator.source, "Te bewaren tekst");
+        assert_eq!(translator.translation.as_ref(), "Text to retain");
+        translator.source.clear();
+        assert_eq!(cached.as_ref(), "Te bewaren tekst");
     }
 }
 

@@ -25,7 +25,8 @@ impl LocalTranslate {
         if now - self.last_input >= 5.0 {
             ui.visuals_mut().text_cursor.blink = false;
         }
-        egui::Frame::central_panel(ui.style()).show(ui, |ui| {
+        // The software painter already clears the whole window to panel_fill.
+        egui::Frame::NONE.inner_margin(8).show(ui, |ui| {
             ui.set_min_size(ui.available_size());
             ui.spacing_mut().item_spacing.y = 10.0;
 

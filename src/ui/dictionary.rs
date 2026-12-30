@@ -113,7 +113,7 @@ impl Dictionary {
                 .spawn(move || {
                     let Ok(mut index) = WordNet::installed() else {
                         drop(send);
-                        repaint.request_repaint();
+                        super::repaint_for_worker(&repaint);
                         return;
                     };
                     let (requests, queries) = mpsc::sync_channel(1);
@@ -129,12 +129,12 @@ impl Dictionary {
                     {
                         return;
                     }
-                    repaint.request_repaint();
+                    super::repaint_for_worker(&repaint);
                     while let Ok(query) = queries.recv() {
                         if results.send(Search::new(&mut index, query)).is_err() {
                             break;
                         }
-                        repaint.request_repaint();
+                        super::repaint_for_worker(&repaint);
                     }
                 })
                 .is_ok()

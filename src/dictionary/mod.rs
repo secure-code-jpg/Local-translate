@@ -333,10 +333,9 @@ fn key(query: &str) -> Cow<'_, str> {
     }
 }
 
-// The final row marks both ends. No slice refers to the original index file.
+// Each row ends at the next pair of offsets. The final row is a sentinel.
 struct Row {
     lemma: u32,
-    length: u16,
     sense: u32,
 }
 
@@ -376,7 +375,6 @@ impl Part {
             previous = lemma;
             rows.push(Row {
                 lemma: lemmas.len() as u32,
-                length: lemma.len() as u16,
                 sense: senses.len() as u32,
             });
             lemmas.push_str(lemma);
@@ -385,12 +383,12 @@ impl Part {
                 senses.push(id as u32);
             }
         }
+        drop(index);
         if rows.is_empty() {
             return Err(invalid("empty lemma index"));
         }
         rows.push(Row {
             lemma: lemmas.len() as u32,
-            length: 0,
             sense: senses.len() as u32,
         });
         lemmas.shrink_to_fit();
@@ -412,7 +410,9 @@ impl Part {
             }
             let mut words = line.split_ascii_whitespace();
             if let Some(form) = words.next() {
-                let forms = exceptions.entry(key(form).into_owned()).or_default();
+                let forms = exceptions
+                    .entry(key(form).into_owned())
+                    .or_insert_with(|| Vec::with_capacity(1));
                 let count = forms.len();
                 for base in words {
                     if forms.len() >= MAX_BASE_FORMS {
@@ -452,13 +452,17 @@ impl Part {
         let Some(&first) = query.as_bytes().first() else {
             return 0;
         };
-        let start = self.starts[first as usize] as usize;
-        let end = self.starts[first as usize + 1] as usize;
+        let mut start = self.starts[first as usize] as usize;
+        let mut end = self.starts[first as usize + 1] as usize;
+        while start < end {
+            let mid = start.midpoint(end);
+            if self.lemma(mid) < query {
+                start = mid + 1;
+            } else {
+                end = mid;
+            }
+        }
         start
-            + self.rows[start..end].partition_point(|row| {
-                let start = row.lemma as usize;
-                &self.lemmas[start..start + row.length as usize] < query
-            })
     }
 
     fn find(&self, query: &str) -> Option<usize> {
@@ -478,9 +482,12 @@ impl Part {
         *budget = budget
             .checked_sub(size)
             .ok_or_else(|| invalid("lookup exceeds byte limit"))?;
-        buffer.resize(size, 0);
-        self.data.read_exact_at(buffer, u64::from(offset))?;
-        let line = std::str::from_utf8(buffer).map_err(|_| invalid("invalid UTF-8 in record"))?;
+        if size > buffer.len() {
+            buffer.resize(size, 0);
+        }
+        let record = &mut buffer[..size];
+        self.data.read_exact_at(record, u64::from(offset))?;
+        let line = std::str::from_utf8(record).map_err(|_| invalid("invalid UTF-8 in record"))?;
         parse_synset(line, offset as usize, pos)
     }
 }
