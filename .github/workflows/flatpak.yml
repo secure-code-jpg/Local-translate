@@ -1,55 +1,103 @@
-name: Flatpak
+name: Build Flatpak
 
 on:
-    workflow_dispatch:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: 'Optional new release tag on main (e.g. v1.2.3). Leave empty for a build only.'
+        required: false
+        type: string
 
 permissions:
-    contents: read
+  contents: read
 
 jobs:
-    bundle:
-        runs-on: ubuntu-24.04
-        timeout-minutes: 60
-        steps:
-            - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-              with:
-                  persist-credentials: false
-            - name: Build release and prepare verified resources
-              shell: bash
-              run: |
-                  /usr/bin/time -f 'compile_s=%e max_rss_kib=%M' cargo build --release --locked &
-                  compile=$!
-                  (
-                      tools/prepare-wordnet.sh
-                      tools/prepare-firefox.sh
-                  ) &
-                  resources=$!
-                  sudo apt-get update
-                  sudo apt-get install -y flatpak flatpak-builder
-                  flatpak remote-add --user flathub https://flathub.org/repo/flathub.flatpakrepo
-                  flatpak install --user -y --no-related flathub org.freedesktop.Platform//26.08 org.freedesktop.Sdk//26.08
-                  wait "$resources"
-                  wait "$compile"
-                  stat -c 'release_bytes=%s' target/release/local-translate
-                  flatpak/stage.sh
-                  du -sB1 target assets flatpak/payload
-            - name: Export standalone app
-              working-directory: flatpak
-              run: |
-                  flatpak-builder --user --disable-cache --disable-download --repo=repo build org.localtranslate.LocalTranslate.json
-                  du -sB1 .flatpak-builder build repo
-            - name: Create bundle
-              working-directory: flatpak
-              run: |
-                  flatpak build-bundle --arch=x86_64 repo Plain-Translate-x86_64.flatpak org.localtranslate.LocalTranslate master
-                  stat -c 'bundle_bytes=%s' Plain-Translate-x86_64.flatpak
-                  df -B1 .
-            - name: Verify installed bundle offline
-              run: flatpak/verify.sh
-            - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-              with:
-                  name: Plain-Translate-x86_64
-                  path: flatpak/Plain-Translate-x86_64.flatpak
-                  if-no-files-found: error
-                  compression-level: 0
-                  retention-days: 7
+  build:
+    outputs:
+      artifact_id: ${{ steps.bundle.outputs.artifact-id }}
+      artifact_digest: ${{ steps.bundle.outputs.artifact-digest }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build release and prepare verified resources
+        shell: bash
+        run: |
+          /usr/bin/time -f 'compile_s=%e max_rss_kib=%M' cargo build --release --locked &
+          compile=$!
+          (
+              tools/prepare-wordnet.sh
+              tools/prepare-firefox.sh
+          ) &
+          resources=$!
+          sudo apt-get update
+          sudo apt-get install -y flatpak flatpak-builder
+          flatpak remote-add --user flathub https://flathub.org/repo/flathub.flatpakrepo
+          flatpak install --user -y --no-related flathub org.freedesktop.Platform//26.08 org.freedesktop.Sdk//26.08
+          wait "$resources"
+          wait "$compile"
+          stat -c 'release_bytes=%s' target/release/local-translate
+          flatpak/stage.sh
+          du -sB1 target assets flatpak/payload
+      - name: Export standalone app
+        working-directory: flatpak
+        run: |
+          flatpak-builder --user --disable-cache --disable-download --repo=repo build org.localtranslate.LocalTranslate.json
+          du -sB1 .flatpak-builder build repo
+      - name: Create bundle
+        working-directory: flatpak
+        run: |
+          flatpak build-bundle --arch=x86_64 repo Plain-Translate-x86_64.flatpak org.localtranslate.LocalTranslate master
+          stat -c 'bundle_bytes=%s' Plain-Translate-x86_64.flatpak
+          df -B1 .
+      - name: Verify installed bundle offline
+        run: flatpak/verify.sh
+      - name: Upload only the Linux x86_64 Flatpak
+        id: bundle
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: plain-translate-linux-x86_64
+          path: flatpak/Plain-Translate-x86_64.flatpak
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+
+  release:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.release_tag != ''
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    permissions:
+      actions: read
+      contents: write
+    steps:
+      - name: Publish this build with a separate SHA-256 download
+        shell: bash
+        env:
+          GH_REPO: ${{ github.repository }}
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.release_tag }}
+          ARTIFACT_ID: ${{ needs.build.outputs.artifact_id }}
+          DIGEST: ${{ needs.build.outputs.artifact_digest }}
+          FILE: Plain-Translate-x86_64.flatpak
+        run: |
+          set -euo pipefail
+          [[ "$TAG" =~ ^v[1-9][0-9]*[.][0-9]+([.][0-9]+)?$ ]] || { echo 'Use v1.0 or higher.'; exit 1; }
+          [[ "$ARTIFACT_ID" =~ ^[0-9]+$ && "$DIGEST" =~ ^[0-9a-f]{64}$ ]]
+          gh api "repos/$GH_REPO/actions/artifacts/$ARTIFACT_ID/zip" > build.zip
+          echo "$DIGEST  build.zip" | sha256sum -c -
+          test "$(unzip -Z1 build.zip)" = "$FILE"
+          unzip -p build.zip "$FILE" > "$FILE"
+          test -s "$FILE"
+          sha256sum "$FILE" > "$FILE.sha256"
+          test "$(gh api "repos/$GH_REPO/commits/main" --jq .sha)" = "$GITHUB_SHA"
+          gh api "repos/$GH_REPO/git/matching-refs/tags/$TAG" | jq -e --arg ref "refs/tags/$TAG" 'all(.[]; .ref != $ref)'
+          gh release create "$TAG" "$FILE" "$FILE.sha256" --target "$GITHUB_SHA" \
+            --title "$TAG" --notes "Linux x86_64 Flatpak. Verify with sha256sum -c $FILE.sha256"

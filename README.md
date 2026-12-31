@@ -2,6 +2,12 @@
 
 plain translate is an offline Linux translation and English dictionary project. The desktop foundation provides a Wayland window, Translator and Dictionary tabs, and searchable language controls. The Dictionary tab reads Open English WordNet 2025 offline. The Translator tab uses Firefox translation models on the CPU.
 
+## Flatpak
+
+Download `Plain-Translate-x86_64.flatpak` and `Plain-Translate-x86_64.flatpak.sha256` from the [latest release](https://github.com/secure-code-jpg/Local-translate/releases/latest). Save them together and run `sha256sum -c Plain-Translate-x86_64.flatpak.sha256` before installation.
+
+For a development build, open [Build Flatpak](https://github.com/secure-code-jpg/Local-translate/actions/workflows/flatpak.yml) and select **Run workflow**. Leave **release_tag** blank. Extract the single `Plain-Translate-x86_64.flatpak` file from the resulting ZIP. Maintainers can publish both release downloads by running the workflow on `main` with a new version tag such as `v2.0`.
+
 ## Translator
 
 Translator opens with Dutch → English selected. Choose **Detect language** in the source menu for offline detection when you translate. The app shows the detected language above the menu. Choose the language manually for Malay, Uyghur or uncertain results. Short or mixed-language passages can be misidentified.
