@@ -60,10 +60,70 @@ pub const LANGUAGES: [Language; 31] = [
     Language::new("vi", "Vietnamese"),
 ];
 
+pub fn detect(text: &str) -> Option<Language> {
+    use whatlang::Lang::*;
+
+    // Let the detector recognize unsupported languages too, so they don't
+    // get forced into one of the installed models.
+    let info = whatlang::detect(text)?;
+    if !info.is_reliable() {
+        return None;
+    }
+    let code = match info.lang() {
+        Ara => "ar",
+        Ben => "bn",
+        Cmn => "zh",
+        Ces => "cs",
+        Nld => "nl",
+        Eng => "en",
+        Tgl => "tl",
+        Fra => "fr",
+        Deu => "de",
+        Guj => "gu",
+        Heb => "he",
+        Hin => "hi",
+        Ind => "id",
+        Ita => "it",
+        Jpn => "ja",
+        Kor => "ko",
+        Mar => "mr",
+        Pes => "fa",
+        Pol => "pl",
+        Por => "pt",
+        Rus => "ru",
+        Spa => "es",
+        Tam => "ta",
+        Tel => "te",
+        Tha => "th",
+        Tur => "tr",
+        Ukr => "uk",
+        Urd => "ur",
+        Vie => "vi",
+        _ => return None,
+    };
+    LANGUAGES
+        .iter()
+        .copied()
+        .find(|language| language.code == code)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::collections::BTreeSet;
+
+    #[test]
+    fn detection_resolves_only_known_models() {
+        assert_eq!(
+            detect("De trein naar Utrecht vertrekt over vijf minuten van het tweede perron."),
+            Some(DUTCH)
+        );
+        assert_eq!(
+            detect("This is a sentence written in English for the language detector."),
+            Some(ENGLISH)
+        );
+        assert_eq!(detect("123..."), None);
+    }
 
     #[test]
     fn registry_matches_the_model_language_ids() {

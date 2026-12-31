@@ -64,7 +64,7 @@ fn responsiveness() {
         assert!(translator.active.is_none());
         assert_eq!(
             translator.source_language,
-            if number % 2 == 1 { ENGLISH } else { DUTCH }
+            Some(if number % 2 == 1 { ENGLISH } else { DUTCH })
         );
         assert!(translator.translation.is_empty());
     }

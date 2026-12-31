@@ -11,7 +11,7 @@ enum Mode {
 pub struct LocalTranslate {
     mode: Mode,
     last_input: f64,
-    translator: Translator,
+    pub(crate) translator: Translator,
     dictionary: Dictionary,
 }
 
@@ -20,6 +20,14 @@ impl LocalTranslate {
         let (now, has_input) = ui.input(|input| (input.time, !input.events.is_empty()));
         if has_input {
             self.last_input = now;
+            ui.input_mut(|input| {
+                if input.consume_key(egui::Modifiers::CTRL, egui::Key::Num1) {
+                    self.mode = Mode::Translator;
+                }
+                if input.consume_key(egui::Modifiers::CTRL, egui::Key::Num2) {
+                    self.mode = Mode::Dictionary;
+                }
+            });
         }
         // Keep the caret visible without scheduling blink frames indefinitely.
         if now - self.last_input >= 5.0 {
@@ -31,8 +39,15 @@ impl LocalTranslate {
             ui.spacing_mut().item_spacing.y = 10.0;
 
             ui.horizontal(|ui| {
-                ui.selectable_value(&mut self.mode, Mode::Translator, "Translator");
-                ui.selectable_value(&mut self.mode, Mode::Dictionary, "Dictionary");
+                ui.selectable_value(&mut self.mode, Mode::Translator, "Translator")
+                    .on_hover_text("Ctrl+1");
+                ui.selectable_value(&mut self.mode, Mode::Dictionary, "Dictionary")
+                    .on_hover_text("Ctrl+2");
+                if self.mode == Mode::Translator {
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        self.translator.controls(ui);
+                    });
+                }
             });
             ui.separator();
 
