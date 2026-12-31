@@ -2,11 +2,37 @@
 
 plain translate is an offline Linux translation and English dictionary project. The desktop foundation provides a Wayland window, Translator and Dictionary tabs, and searchable language controls. The Dictionary tab reads Open English WordNet 2025 offline. The Translator tab uses Firefox translation models on the CPU.
 
-Translator opens with Dutch → English selected and accepts up to 20,000 UTF-8 bytes per request. The first time you type or paste source text, the app starts loading the selected models in the background. Translation starts when you choose Translate. Long passages are split at nearby paragraph, sentence, or word boundaries where possible and translated in order.
+## Translator
 
-You can keep editing while a translation runs. Changing the source text or language pair cancels the old request and clears its output. Select **Stop** or press **Esc** to keep the partial output instead. The app keeps four recent translations in memory. When you edit a long passage, it can reuse translations for identical sections with the same language pair.
+Translator opens with Dutch → English selected. Choose **Detect language** in the source menu for offline detection when you translate. The app shows the detected language above the menu. Choose the language manually for Malay, Uyghur or uncertain results. Short or mixed-language passages can be misidentified.
 
-The app supports 31 languages. It uses a direct model for English in either direction and translates other pairs through English. Progress appears as sections finish. The worker keeps at most two models loaded. For example, after Dutch → German, it can also translate Dutch → English and English → German without starting a new worker. After 60 seconds without a request, the app releases the model helper. Recent results stay available. The next uncached translation reloads the required models.
+Type, paste or **Open…** a UTF-8 text file, then choose **Translate**. **Paste & translate** replaces the whole source with clipboard text and starts translation immediately. **Export…** saves a finished translation as plain text.
+
+The counter shows characters, words and bytes left in the 20,000-byte input limit. Some characters occupy several bytes. Use **A−**, **A** and **A+** to resize or reset text in both panels. **Sync scroll** links their relative positions, even when the translation is a different length.
+
+You can keep editing while a translation runs. Changing the source text or language pair cancels the old request and clears its output. Select **Stop** or press **Esc** to keep partial output for copying. **Swap** only exchanges the texts after a completed translation. If you stop and then swap languages, your original source stays in place.
+
+The app keeps up to four recent translations in memory and reuses identical sections for the same language pair. **Clear cache** discards those results and sections while keeping the visible text and loaded models.
+
+The app supports 31 languages. It uses a direct model for English in either direction and translates other pairs through English. With a manual source language, the first edit starts loading the models in the background. Long passages are split at nearby paragraph, sentence or word boundaries where possible. The worker keeps at most two models loaded and releases them after 60 seconds of inactivity. Recent results stay available.
+
+## Dictionary
+
+Type an English word or phrase to see matching entries. Click a synonym, antonym or suggestion to open it. If there is no match or prefix suggestion, WordNet checks for a single missing, extra, changed or transposed letter in words of 3–24 English letters. **Back** and **Forward** revisit up to 32 lookups in the current session.
+
+## Keyboard shortcuts
+
+| Shortcut | Action |
+| --- | --- |
+| `Ctrl+1` / `Ctrl+2` | Open Translator / Dictionary |
+| `Ctrl+Enter` / `Esc` | Translate / Stop |
+| `Ctrl+Shift+V` | Replace source with clipboard text and translate |
+| `Ctrl+Shift+C` | Copy the translation |
+| `Ctrl+S` | Swap languages |
+| `Ctrl+L` | Clear and focus the source |
+| `Ctrl+O` / `Ctrl+Shift+S` | Open a text file / Export the translation |
+| `Ctrl++` / `Ctrl+-` / `Ctrl+0` | Increase / decrease / reset text size |
+| `Alt+Left` / `Alt+Right` | Back / Forward in Dictionary |
 
 ## Build on x86-64 Linux
 

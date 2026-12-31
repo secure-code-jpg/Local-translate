@@ -1,3 +1,4 @@
+use std::collections::VecDeque;
 #[cfg(test)]
 use std::io;
 use std::sync::mpsc::{self, Receiver, SyncSender, TryRecvError};
@@ -20,6 +21,74 @@ enum Data {
 pub struct Dictionary {
     query: String,
     data: Data,
+    history: History,
+    scroll_to_top: bool,
+}
+
+#[derive(Default)]
+struct History {
+    words: VecDeque<String>,
+    position: usize,
+    typing: bool,
+}
+
+impl History {
+    fn remember(&mut self, word: &str, typing: bool) {
+        if word.is_empty() || word.len() > MAX_QUERY_BYTES {
+            return;
+        }
+        if let Some(current) = self.words.get(self.position) {
+            if current == word {
+                self.typing &= typing;
+                return;
+            }
+            // A prefix that happens to be a word isn't a separate visit.
+            if typing && self.typing && word.starts_with(current) {
+                word.clone_into(&mut self.words[self.position]);
+                return;
+            }
+        }
+        self.words.truncate(self.position + 1);
+        if self.words.len() == 32 {
+            self.words.pop_front();
+        }
+        self.words.push_back(word.to_owned());
+        self.position = self.words.len() - 1;
+        self.typing = typing;
+    }
+
+    fn navigation(&mut self, ui: &mut egui::Ui, query: &str) -> Option<&str> {
+        let current = self.words.get(self.position);
+        let back = current.is_some_and(|word| word != query || self.position > 0);
+        let forward = self.position + 1 < self.words.len();
+        let (left, right) = ui.input_mut(|input| {
+            (
+                input.consume_key(egui::Modifiers::ALT, egui::Key::ArrowLeft),
+                input.consume_key(egui::Modifiers::ALT, egui::Key::ArrowRight),
+            )
+        });
+        let left = ui
+            .add_enabled(back, egui::Button::new("Back"))
+            .on_hover_text("Alt+Left")
+            .clicked()
+            || left;
+        let right = ui
+            .add_enabled(forward, egui::Button::new("Forward"))
+            .on_hover_text("Alt+Right")
+            .clicked()
+            || right;
+        if left && back {
+            if current.is_some_and(|word| word == query) {
+                self.position -= 1;
+            }
+        } else if right && forward {
+            self.position += 1;
+        } else {
+            return None;
+        }
+        self.typing = false;
+        self.words.get(self.position).map(String::as_str)
+    }
 }
 
 impl Dictionary {
@@ -30,7 +99,18 @@ impl Dictionary {
 
     pub fn show(&mut self, ui: &mut egui::Ui) {
         self.load(ui.ctx());
-        let label = ui.label("Search English");
+        let (label, visit) = ui
+            .horizontal(|ui| {
+                (
+                    ui.label("Search English"),
+                    self.history.navigation(ui, &self.query),
+                )
+            })
+            .inner;
+        if let Some(word) = visit {
+            word.clone_into(&mut self.query);
+            self.scroll_to_top = true;
+        }
         let editor = ui
             .add(
                 egui::TextEdit::singleline(&mut self.query)
@@ -39,6 +119,15 @@ impl Dictionary {
                     .hint_text("Word or phrase"),
             )
             .labelled_by(label.id);
+        if visit.is_some() {
+            focus_query(&editor, &self.query);
+        }
+        if editor.changed() {
+            self.scroll_to_top = true;
+        }
+        if editor.lost_focus() {
+            self.history.typing = false;
+        }
 
         match &mut self.data {
             Data::Unloaded | Data::Loading(_) => {
@@ -69,36 +158,14 @@ impl Dictionary {
                         return;
                     }
                 };
-                ui.horizontal_wrapped(|ui| {
-                    for word in &search.suggestions {
-                        if ui.button(word.as_str()).clicked() {
-                            self.query.clone_from(word);
-                            let mut state =
-                                egui::TextEdit::load_state(ui.ctx(), editor.id).unwrap_or_default();
-                            let end = CCursor::end_of_str(&self.query);
-                            state.cursor.set_char_range(Some(CCursorRange::one(end)));
-                            state.store(ui.ctx(), editor.id);
-                            editor.request_focus();
-                            ui.ctx().request_repaint();
-                        }
-                    }
-                });
-                if self.query != search.query {
-                    return;
+                if search.lines.as_ref().is_some_and(|lines| !lines.is_empty()) {
+                    self.history.remember(&self.query, true);
                 }
-                match &search.lines {
-                    Some(lines) if lines.is_empty() => {
-                        ui.label("No WordNet entries found.");
-                    }
-                    Some(lines) => {
-                        egui::ScrollArea::vertical()
-                            .id_salt("wordnet-results")
-                            .show(ui, |ui| show_lines(ui, lines))
-                            .inner
-                    }
-                    None => {
-                        ui.label("This WordNet entry could not be read.");
-                    }
+                if let Some(word) = search.show(ui, std::mem::take(&mut self.scroll_to_top)) {
+                    self.history.remember(word, false);
+                    word.clone_into(&mut self.query);
+                    self.scroll_to_top = true;
+                    focus_query(&editor, &self.query);
                 }
             }
         }
@@ -154,9 +221,20 @@ impl Dictionary {
     }
 }
 
+fn focus_query(editor: &egui::Response, query: &str) {
+    let mut state = egui::TextEdit::load_state(&editor.ctx, editor.id).unwrap_or_default();
+    state
+        .cursor
+        .set_char_range(Some(CCursorRange::one(CCursor::end_of_str(query))));
+    state.store(&editor.ctx, editor.id);
+    editor.request_focus();
+    editor.ctx.request_repaint();
+}
+
 struct Search {
     query: String,
     suggestions: Vec<String>,
+    corrections: bool,
     lines: Option<Vec<Line>>,
 }
 
@@ -164,6 +242,7 @@ enum Line {
     Heading(&'static str),
     Bold(String),
     Text(String),
+    Terms(&'static str, Vec<String>),
     Space,
 }
 
@@ -203,12 +282,50 @@ impl Worker {
 
 impl Search {
     fn new(index: &mut WordNet, query: String) -> Self {
-        let (suggestions, meanings) = index.search(&query);
+        let (mut suggestions, meanings) = index.search(&query);
+        let lines = meanings.ok().map(format_meanings);
+        let corrections = suggestions.is_empty() && lines.as_ref().is_some_and(Vec::is_empty);
+        if corrections {
+            suggestions = index.corrections(&query);
+        }
         Self {
             suggestions,
-            lines: meanings.ok().map(format_meanings),
+            corrections,
+            lines,
             query,
         }
+    }
+
+    fn show(&self, ui: &mut egui::Ui, reset: bool) -> Option<&str> {
+        let mut selected = None;
+        if !self.suggestions.is_empty() {
+            ui.horizontal_wrapped(|ui| {
+                if self.corrections {
+                    ui.label("Did you mean");
+                }
+                for word in &self.suggestions {
+                    if ui.button(word.as_str()).clicked() {
+                        selected = Some(word.as_str());
+                    }
+                }
+            });
+        }
+        match &self.lines {
+            Some(lines) if lines.is_empty() => {
+                ui.label("No WordNet entries found.");
+            }
+            Some(lines) => {
+                let mut area = egui::ScrollArea::vertical().id_salt("wordnet-results");
+                if reset {
+                    area = area.vertical_scroll_offset(0.0);
+                }
+                selected = area.show(ui, |ui| show_lines(ui, lines)).inner.or(selected);
+            }
+            None => {
+                ui.label("This WordNet entry could not be read.");
+            }
+        }
+        selected
     }
 }
 
@@ -241,22 +358,17 @@ fn format_meanings(meanings: &[Meaning]) -> Vec<Line> {
     lines
 }
 
-fn append_terms(lines: &mut Vec<Line>, label: &str, terms: &[String]) {
-    if let Some((first, rest)) = terms.split_first() {
-        let mut line = format!("{label}  {first}");
-        for term in rest {
-            line.push_str(", ");
-            line.push_str(term);
-        }
-        lines.push(Line::Text(if line.contains('_') {
-            display(&line)
-        } else {
-            line
-        }));
+fn append_terms(lines: &mut Vec<Line>, label: &'static str, terms: &[String]) {
+    if !terms.is_empty() {
+        lines.push(Line::Terms(
+            label,
+            terms.iter().map(|word| display(word)).collect(),
+        ));
     }
 }
 
-fn show_lines(ui: &mut egui::Ui, lines: &[Line]) {
+fn show_lines<'a>(ui: &mut egui::Ui, lines: &'a [Line]) -> Option<&'a str> {
+    let mut selected = None;
     ui.style_mut().interaction.selectable_labels = true;
     for line in lines {
         match line {
@@ -269,9 +381,22 @@ fn show_lines(ui: &mut egui::Ui, lines: &[Line]) {
             Line::Text(text) => {
                 ui.label(text.as_str());
             }
+            Line::Terms(label, terms) => {
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(*label);
+                    for word in terms {
+                        if word.len() > MAX_QUERY_BYTES {
+                            ui.label(word);
+                        } else if ui.link(word).clicked() {
+                            selected = Some(word.as_str());
+                        }
+                    }
+                });
+            }
             Line::Space => ui.add_space(6.0),
         }
     }
+    selected
 }
 
 fn display(word: &str) -> String {
@@ -281,6 +406,41 @@ fn display(word: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn history_skips_typed_prefixes_and_branches_after_back() {
+        let ctx = egui::Context::default();
+        let mut history = History::default();
+        history.remember("ice", true);
+        history.remember("ice cream", true);
+        history.remember("dessert", false);
+        let mut query = "dessert".to_owned();
+        for (key, expected) in [
+            (egui::Key::ArrowLeft, "ice cream"),
+            (egui::Key::ArrowRight, "dessert"),
+            (egui::Key::ArrowLeft, "ice cream"),
+        ] {
+            let input = egui::RawInput {
+                events: vec![egui::Event::Key {
+                    key,
+                    physical_key: None,
+                    pressed: true,
+                    repeat: false,
+                    modifiers: egui::Modifiers::ALT,
+                }],
+                ..Default::default()
+            };
+            ctx.run_ui(input, |ui| {
+                if let Some(word) = history.navigation(ui, &query) {
+                    word.clone_into(&mut query);
+                }
+            })
+            .drop_without_applying_deltas();
+            assert_eq!(query, expected);
+        }
+        history.remember("sorbet", false);
+        assert_eq!(history.words, ["ice cream", "sorbet"]);
+    }
 
     #[test]
     #[ignore = "requires the prepared WordNet files"]
@@ -361,6 +521,7 @@ mod tests {
                 .send(Search {
                     query: query.into(),
                     suggestions: vec![],
+                    corrections: false,
                     lines: Some(vec![]),
                 })
                 .unwrap();

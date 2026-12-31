@@ -139,14 +139,20 @@ struct Request {
     job: Arc<Job>,
 }
 
+#[derive(Default)]
+struct Inbox {
+    request: Option<Request>,
+    clear_cache: bool,
+}
+
 enum Wake {
     Prepare(Language, Language),
-    Translate,
+    CheckInbox,
 }
 
 pub struct Worker {
     sender: Option<SyncSender<Wake>>,
-    pending: Arc<Mutex<Option<Request>>>,
+    pending: Arc<Mutex<Inbox>>,
     repaint: egui::Context,
     thread: Option<JoinHandle<()>>,
 }
@@ -160,7 +166,7 @@ impl Worker {
         repaint: egui::Context,
         load: impl Fn(Language, Language) -> Result<Engine, &'static str> + Send + 'static,
     ) -> io::Result<Self> {
-        let pending = Arc::new(Mutex::new(None::<Request>));
+        let pending = Arc::new(Mutex::new(Inbox::default()));
         let inbox = Arc::clone(&pending);
         let (sender, receiver) = mpsc::sync_channel(1);
         let thread = thread::Builder::new()
@@ -169,10 +175,15 @@ impl Worker {
                 let mut pipeline: Option<Engine> = None;
                 let mut recent_results: VecDeque<CachedTranslation> = VecDeque::new();
                 while let Some(wake) = next_wake(&receiver, &mut pipeline) {
-                    let request = inbox
-                        .lock()
-                        .unwrap_or_else(|error| error.into_inner())
-                        .take();
+                    let Inbox {
+                        request,
+                        clear_cache,
+                    } = std::mem::take(
+                        &mut *inbox.lock().unwrap_or_else(|error| error.into_inner()),
+                    );
+                    if clear_cache {
+                        recent_results.clear();
+                    }
                     let Some(Request { input, job }) = request else {
                         if let Wake::Prepare(source, target) = wake
                             && pipeline
@@ -269,6 +280,29 @@ impl Worker {
         }
     }
 
+    fn wake(&self) -> Result<(), &'static str> {
+        // A queued wakeup also delivers replacements and cache clears.
+        match self
+            .sender
+            .as_ref()
+            .ok_or("The translation worker stopped.")?
+            .try_send(Wake::CheckInbox)
+        {
+            Ok(()) | Err(TrySendError::Full(_)) => Ok(()),
+            Err(TrySendError::Disconnected(_)) => Err("The translation worker stopped."),
+        }
+    }
+
+    pub fn clear_cache(&self) -> Result<(), &'static str> {
+        let mut pending = self
+            .pending
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        self.wake()?;
+        pending.clear_cache = true;
+        Ok(())
+    }
+
     pub fn start(
         &self,
         text: &str,
@@ -293,22 +327,14 @@ impl Worker {
             .lock()
             .unwrap_or_else(|error| error.into_inner());
         if pending
+            .request
             .as_ref()
             .is_some_and(|request| !request.job.is_canceled())
         {
             return Err("The translation worker already has a queued request.");
         }
-        // A pending wakeup can also deliver the replacement for a canceled request.
-        match self
-            .sender
-            .as_ref()
-            .ok_or("The translation worker stopped.")?
-            .try_send(Wake::Translate)
-        {
-            Ok(()) | Err(TrySendError::Full(_)) => {}
-            Err(TrySendError::Disconnected(_)) => return Err("The translation worker stopped."),
-        }
-        let replaced = pending.replace(Request {
+        self.wake()?;
+        let replaced = pending.request.replace(Request {
             input: Input {
                 text: trimmed.to_owned(),
                 source,
@@ -813,6 +839,10 @@ mod tests {
             "cached_after_language_switch_ms={:.1}",
             started.elapsed().as_secs_f64() * 1000.0
         );
+        worker.clear_cache().map_err(io::Error::other)?;
+        let fresh = translate("Tot morgen.", DUTCH, ENGLISH)?;
+        assert_eq!(fresh, short);
+        assert!(!Arc::ptr_eq(&fresh, &short));
         Ok(())
     }
 

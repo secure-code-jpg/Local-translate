@@ -156,6 +156,61 @@ impl WordNet {
         words
     }
 
+    pub fn corrections(&self, query: &str) -> Vec<String> {
+        const MAX_LEN: usize = 24;
+        let query = key(query);
+        let word = query.as_bytes();
+        let len = word.len();
+        let mut hits = Vec::new();
+        if !(3..=MAX_LEN).contains(&len) || !word.iter().all(u8::is_ascii_lowercase) {
+            return hits;
+        }
+        // Probe one-edit variants against the existing sorted indexes. No
+        // second vocabulary or full dictionary scan on a failed lookup.
+        let mut probe = |bytes: &[u8]| {
+            if let Ok(candidate) = std::str::from_utf8(bytes)
+                && self.parts.iter().any(|part| part.find(candidate).is_some())
+                && !hits.iter().any(|hit| hit == candidate)
+            {
+                hits.push(candidate.to_owned());
+            }
+            hits.len() == 5
+        };
+        let mut buf = [0; MAX_LEN + 1];
+        buf[..len].copy_from_slice(word);
+        for i in 1..len {
+            buf.swap(i - 1, i);
+            if probe(&buf[..len]) {
+                return hits;
+            }
+            buf.swap(i - 1, i);
+        }
+        for i in 0..=len {
+            buf[..i].copy_from_slice(&word[..i]);
+            if i < len {
+                buf[i..len - 1].copy_from_slice(&word[i + 1..]);
+                if probe(&buf[..len - 1]) {
+                    return hits;
+                }
+                buf[i + 1..len].copy_from_slice(&word[i + 1..]);
+                for letter in b'a'..=b'z' {
+                    buf[i] = letter;
+                    if letter != word[i] && probe(&buf[..len]) {
+                        return hits;
+                    }
+                }
+            }
+            buf[i + 1..=len].copy_from_slice(&word[i..]);
+            for letter in b'a'..=b'z' {
+                buf[i] = letter;
+                if probe(&buf[..=len]) {
+                    return hits;
+                }
+            }
+        }
+        hits
+    }
+
     #[cfg(test)]
     pub fn lookup(&mut self, query: &str) -> io::Result<&[Meaning]> {
         self.lookup_key(key(query))
@@ -726,6 +781,15 @@ mod tests {
         );
         assert!(!dictionary.lookup("ice cream")?.is_empty());
         assert!(dictionary.suggest("ice cr", 8).contains(&"ice_cream"));
+        for typo in ["hapy", "happyy", "happx", "hapyp"] {
+            assert!(
+                dictionary
+                    .corrections(typo)
+                    .iter()
+                    .any(|hit| hit == "happy"),
+                "{typo}"
+            );
+        }
 
         let happy = dictionary.lookup("happy")?;
         assert!(

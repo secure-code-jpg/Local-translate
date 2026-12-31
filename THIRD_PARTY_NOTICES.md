@@ -7,3 +7,36 @@
 - egui, egui-winit and egui_system_font_provider are licensed under MIT or Apache-2.0. The vendored egui-winit source includes both license texts and a manifest patch for Linux Wayland features. [egui](https://github.com/emilk/egui)
 - winit and softbuffer are licensed under MIT or Apache-2.0. [winit](https://github.com/rust-windowing/winit) · [softbuffer](https://github.com/rust-windowing/softbuffer)
 - The CPU rasterizer in src/render.rs is adapted from [Plain RSS](https://github.com/secure-code-jpg/rss-rust), under GPL-3.0-only. Its license is preserved in licenses/Plain-RSS-GPL-3.0.txt; the combined program is distributed subject to the GPLv3/AGPLv3 combination provisions.
+- [Rustix](https://github.com/bytecodealliance/rustix) and [unicode-segmentation](https://github.com/unicode-rs/unicode-segmentation) are available under Apache-2.0. See licenses/LICENSE-APACHE.
+- [Whatlang](https://github.com/greyblake/whatlang-rs) and [Rusty File Dialog](https://github.com/PolyMeilex/rfd) are distributed under the MIT license.
+
+## MIT notices for Whatlang and Rusty File Dialog
+
+```
+(The MIT License)
+
+Copyright (c) 2017 Sergey Potapov <blake131313@gmail.com>
+Copyright (c) 2014 Titus Wormer <tituswormer@gmail.com>
+Copyright (c) 2008 Kent S Johnson
+Copyright (c) 2006 Jacob R Rideout <kde@jacobrideout.net>
+Copyright (c) 2004 Maciej Ceglowski
+Copyright (c) 2022 Bartłomiej Maryńczak
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```

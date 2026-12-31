@@ -106,6 +106,8 @@ impl Display {
         egui_winit::update_viewport_info(info, &context, &self.window, false);
         let mut output =
             context.run_ui(self.input.take_egui_input(&self.window), |ui| app.show(ui));
+        app.translator
+            .handle_requests(&context, &self.window, || self.input.clipboard_text());
         self.input.handle_platform_output_with_event_loop(
             &self.window,
             event_loop,
@@ -264,6 +266,7 @@ pub(crate) fn run() -> Result<()> {
     let event_loop = EventLoop::<Event>::with_user_event().build()?;
     let proxy = event_loop.create_proxy();
     let context = egui::Context::default();
+    context.options_mut(|options| options.zoom_with_keyboard = false);
     context.set_theme(egui::ThemePreference::System);
     context.add_font_provider(Arc::new(
         egui_system_font_provider::SystemFontProvider::new(),

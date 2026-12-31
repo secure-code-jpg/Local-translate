@@ -9,7 +9,11 @@ publish = false
 egui = { version = "=0.38.0", default-features = false, features = ["default_fonts"] }
 egui-winit = { version = "=0.38.0", default-features = false, features = ["wayland", "clipboard", "accesskit"] }
 egui_system_font_provider = "=0.38.0"
+rfd = { version = "=0.18.0", default-features = false, features = ["wayland", "xdg-portal"] }
+rustix = { version = "=1.1.7", features = ["fs"] }
 softbuffer = { version = "=0.4.8", default-features = false, features = ["wayland", "wayland-dlopen"] }
+unicode-segmentation = "=1.14.0"
+whatlang = "=0.18.0"
 winit = { version = "=0.30.13", default-features = false, features = ["wayland", "wayland-dlopen", "wayland-csd-adwaita-notitle", "rwh_06"] }
 
 [patch.crates-io]
