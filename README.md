@@ -1,6 +1,6 @@
 # plain translate
 
-plain translate is an offline Linux translation and English dictionary project. The desktop foundation provides a Wayland window, Translator and Dictionary tabs, and searchable language controls. The Dictionary tab reads Open English WordNet 2025 offline. The Translator tab uses Firefox translation models on the CPU.
+plain translate is an offline Linux translation and English dictionary project. The desktop foundation provides a Wayland window, Translator and Dictionary tabs, and searchable language controls. The Dictionary tab reads Open English WordNet 2026 offline. The Translator tab uses Firefox translation models on the CPU.
 
 ## Flatpak
 

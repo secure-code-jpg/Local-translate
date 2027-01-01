@@ -5,6 +5,7 @@
 | Tencent Hy-MT2-1.8B | Revision `2518b5470cae9c6752518a7b2d2cdbebcde2e622`. The official safetensors file is 4,077,072,784 bytes with SHA-256 `29e9117a44c79f81857613601968ff482d8a23c2d6736a1710bba9e5ca4762e5`. |
 | OpenVINO native runtime | Official OpenVINO GenAI 2026.5.0.0 Ubuntu 24.04 x86-64 archive. SHA-256 `1c2e87919b5206625ad9d34230743ffd67cea48f0f1e1c46d8838b3a15bc6185`. |
 | Open English WordNet 2025 | Standard-edition WNDB at `https://en-word.net/downloads/english-wordnet-2025.zip`. Observed SHA-256 `38b16326159f51853626b7d24a44c453fa88ab33f06fce5ec8fc5996d1c2be93`. |
+| Open English WordNet 2026 | Standard-edition WNDB at `https://en-word.net/static/english-wordnet-2026.zip`. Observed SHA-256 `8a53511788bc8c93192bb4abb27a9a0bc257cebe09bfece2a1f6b364d350fb20`. |
 
 [Pinned Tencent files](https://huggingface.co/tencent/Hy-MT2-1.8B/tree/2518b5470cae9c6752518a7b2d2cdbebcde2e622) · [OpenVINO supported architectures](https://github.com/openvinotoolkit/openvino.genai/blob/2026.5.0.0/site/docs/supported-models/_components/llm-models-table/models.ts#L452) · [Open English WordNet downloads](https://en-word.net/downloads)
 

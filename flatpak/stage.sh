@@ -19,11 +19,11 @@ install -Dm644 "assets/$app_id.svg" "$payload/share/icons/hicolor/scalable/apps/
 mkdir -p "$data/licenses"
 install -m644 THIRD_PARTY_NOTICES.md "$data/"
 install -m644 LICENSE vendor/egui-winit/LICENSE-* licenses/Plain-RSS-GPL-3.0.txt "$data/licenses/"
-mkdir -p "$data/wordnet-2025"
+mkdir -p "$data/wordnet-2026"
 for part in noun verb adj adv; do
-    install -m644 assets/wordnet-2025/{index."$part",data."$part","$part".exc} "$data/wordnet-2025/"
+    install -m644 assets/wordnet-2026/{index."$part",data."$part","$part".exc} "$data/wordnet-2026/"
 done
-install -m644 assets/wordnet-2025/{NOTICE.txt,LICENSE.md} "$data/wordnet-2025/"
+install -m644 assets/wordnet-2026/{NOTICE.txt,LICENSE.md} "$data/wordnet-2026/"
 firefox="$data/firefox"
 install -Dm644 tools/translate.mjs "$firefox/translate.mjs"
 while read -r digest file path; do

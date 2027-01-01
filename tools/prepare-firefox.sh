@@ -14,8 +14,8 @@ download() {
 if [[ ! -e "$destination" ]]; then
     mkdir -p "$scratch/runtime/bergamot"
     cd "$scratch/runtime"
-    download https://registry.npmjs.org/node-linux-x64/-/node-linux-x64-24.22.3.tgz \
-        6d747cda21df616c78e9ed4f8a816cbacd25f24c1abb4d9aa26773d000e24bd9
+    download https://registry.npmjs.org/node-linux-x64/-/node-linux-x64-24.24.0.tgz \
+        8a6cee38d46f52e673962ecf1c941e0a109dc083899f917d05f78ad0aa98e6a6
     tar -xzf "$scratch/download" --strip-components=1 package/bin/node package/LICENSE
     mv bin/node node
     mv LICENSE NODE-LICENSE
