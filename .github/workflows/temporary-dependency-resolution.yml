@@ -1,0 +1,47 @@
+name: Temporary dependency resolution
+on:
+  pull_request:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  locks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Resolve stable compatible Cargo locks
+        run: |
+          cargo update
+          cargo update --manifest-path feasibility/Cargo.toml
+          echo 'BEGIN_DESKTOP_LOCK'
+          cat Cargo.lock
+          echo 'END_DESKTOP_LOCK'
+          echo 'BEGIN_FEASIBILITY_LOCK'
+          cat feasibility/Cargo.lock
+          echo 'END_FEASIBILITY_LOCK'
+      - name: Check upstream vendored changes
+        run: |
+          mkdir -p /tmp/egui-a /tmp/egui-b
+          curl -fsSL --retry 3 https://static.crates.io/crates/egui-winit/egui-winit-0.38.0.crate | tar -xz -C /tmp/egui-a --strip-components=1
+          curl -fsSL --retry 3 https://static.crates.io/crates/egui-winit/egui-winit-0.38.1.crate | tar -xz -C /tmp/egui-b --strip-components=1
+          diff -ru /tmp/egui-a/src /tmp/egui-b/src || test "$?" = 1
+          diff -u /tmp/egui-a/Cargo.toml /tmp/egui-b/Cargo.toml || test "$?" = 1
+  resources:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check official archive hashes
+        run: |
+          set -euo pipefail
+          curl -fsSL --retry 3 --max-filesize 134217728 https://registry.npmjs.org/node-linux-x64/-/node-linux-x64-24.24.0.tgz -o node.tgz
+          curl -fsSL https://registry.npmjs.org/node-linux-x64/24.24.0 -o node.json
+          python3 -c 'import hashlib,base64,json; assert "sha512-"+base64.b64encode(hashlib.sha512(open("node.tgz","rb").read()).digest()).decode()==json.load(open("node.json"))["dist"]["integrity"]'
+          sha256sum node.tgz
+          tar -xzf node.tgz package/bin/node package/LICENSE
+          sha256sum package/bin/node package/LICENSE
+          curl -fsSL --retry 3 --max-filesize 134217728 https://en-word.net/static/english-wordnet-2026.zip -o wordnet.zip
+          sha256sum wordnet.zip
+          unzip -Z1 wordnet.zip | head -80
