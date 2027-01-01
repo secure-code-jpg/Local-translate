@@ -1,0 +1,18 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": ["github>secure-code-jpg/rss-rust//.github/renovate.json"],
+  "ignorePaths": ["vendor/**"],
+  "packageRules": [
+    {
+      "matchPackageNames": ["egui", "egui-winit", "egui_system_font_provider"],
+      "groupName": "patched egui dependencies",
+      "automerge": false,
+      "prBodyNotes": ["Refresh vendor/egui-winit and verify that Cargo still uses the local Wayland patch before merging."]
+    },
+    {
+      "matchFileNames": ["feasibility/**"],
+      "groupName": "OpenVINO feasibility dependencies",
+      "automerge": false
+    }
+  ]
+}
