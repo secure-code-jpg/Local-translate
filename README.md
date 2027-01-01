@@ -6,7 +6,9 @@ plain translate is an offline Linux translation and English dictionary project. 
 
 Download `Plain-Translate-x86_64.flatpak` and `Plain-Translate-x86_64.flatpak.sha256` from the [latest release](https://github.com/secure-code-jpg/Local-translate/releases/latest). Save them together and run `sha256sum -c Plain-Translate-x86_64.flatpak.sha256` before installation.
 
-For a development build, open [Build Flatpak](https://github.com/secure-code-jpg/Local-translate/actions/workflows/flatpak.yml) and select **Run workflow**. Leave **release_tag** blank. Extract the single `Plain-Translate-x86_64.flatpak` file from the resulting ZIP. Maintainers can publish both release downloads by running the workflow on `main` with a new version tag such as `v2.0`.
+On Mondays, [Weekly Flatpak](.github/workflows/weekly.yml) publishes the verified `main` build and its SHA-256 checksum if the build is new. Tuesday is a retry. Cleanup runs even without a new build and removes published releases older than two calendar months, keeping the latest release and every Git tag.
+
+For a development build, open [Build Flatpak](https://github.com/secure-code-jpg/Local-translate/actions/workflows/flatpak.yml) and select **Run workflow**. Leave **release_tag** blank. Extract the single `Plain-Translate-x86_64.flatpak` file from the resulting ZIP within one day. Maintainers can publish both release downloads by running the workflow on `main` with a new version tag such as `v2.0`.
 
 ## Translator
 
