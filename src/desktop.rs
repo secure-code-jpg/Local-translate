@@ -1,7 +1,6 @@
 //! Single-window egui integration using only Wayland shared-memory buffers.
 use std::{error::Error, num::NonZeroU32, sync::Arc, time::Instant};
 
-use egui_winit::accesskit_winit;
 use winit::{
     application::ApplicationHandler,
     dpi::LogicalSize,
@@ -29,6 +28,7 @@ impl From<accesskit_winit::Event> for Event {
 struct Display {
     window: Arc<Window>,
     input: egui_winit::State,
+    accessibility: accesskit_winit::Adapter,
     surface: softbuffer::Surface<Arc<Window>, Arc<Window>>,
     painter: Painter,
     occluded: bool,
@@ -52,7 +52,7 @@ impl Display {
         );
         let buffer_context = softbuffer::Context::new(window.clone())?;
         let surface = softbuffer::Surface::new(&buffer_context, window.clone())?;
-        let mut input = egui_winit::State::new(
+        let input = egui_winit::State::new(
             context.clone(),
             egui::ViewportId::ROOT,
             &*window,
@@ -60,12 +60,15 @@ impl Display {
             window.theme(),
             Some(4096),
         );
-        input.init_accesskit(event_loop, &window, proxy);
+        // Select the Unix adapter directly so egui-winit cannot enable X11.
+        let accessibility =
+            accesskit_winit::Adapter::with_event_loop_proxy(event_loop, &window, proxy);
         window.set_visible(true);
         window.request_redraw();
         Ok(Self {
             window,
             input,
+            accessibility,
             surface,
             painter: Painter::default(),
             occluded: false,
@@ -108,11 +111,15 @@ impl Display {
             context.run_ui(self.input.take_egui_input(&self.window), |ui| app.show(ui));
         app.translator
             .handle_requests(&context, &self.window, || self.input.clipboard_text());
+        let update = output.platform_output.accesskit_update.take();
         self.input.handle_platform_output_with_event_loop(
             &self.window,
             event_loop,
             output.platform_output,
         );
+        if let Some(update) = update {
+            self.accessibility.update_if_active(|| update);
+        }
         if let Some(root) = output.viewport_output.get_mut(&egui::ViewportId::ROOT) {
             for command in std::mem::take(&mut root.commands) {
                 match command {
@@ -200,7 +207,11 @@ impl ApplicationHandler<Event> for Desktop {
                         display.window.request_redraw();
                     }
                     accesskit_winit::WindowEvent::ActionRequested(request) => {
-                        display.input.on_accesskit_action_request(request);
+                        display
+                            .input
+                            .egui_input_mut()
+                            .events
+                            .push(egui::Event::AccessKitActionRequest(request));
                         display.window.request_redraw();
                     }
                     accesskit_winit::WindowEvent::AccessibilityDeactivated => {
@@ -245,6 +256,7 @@ impl ApplicationHandler<Event> for Desktop {
             if let WindowEvent::Occluded(occluded) = &event {
                 display.occluded = *occluded;
             }
+            display.accessibility.process_event(&display.window, &event);
             let repaint = display
                 .input
                 .on_window_event(&display.window, &event)
