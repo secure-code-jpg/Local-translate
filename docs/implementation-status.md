@@ -83,7 +83,7 @@ Updated 2026-12-04. The desktop translation integration is complete and the x86-
 | Work | Evidence or decision needed |
 | --- | --- |
 | Intel GPU and installed Flatpak | Run the GPU leg on a Wayland host with a supported Intel GPU and working Flatpak sandbox. Capture the selected device, identical CPU/GPU fixtures, cancellation and app permissions. |
-| Wayland-only dependency graph | The desktop build uses the pinned egui-winit manifest patch. Verify the clipboard and accessibility on an actual Wayland compositor and monitor upstream support. |
+| Wayland-only dependency graph | The desktop build selects Smithay clipboard support and the Unix AccessKit adapter directly. CI checks the Linux dependency tree. Verify clipboard and accessibility on a Wayland compositor. |
 | Native desktop UI, Phase 2 | Verify the built Wayland/Vulkan interface, adapter selection, accessibility, shortcuts and clipboard on real hardware. Exercise translation actions through the running window. |
 | Dictionary UI | Verify keyboard navigation, selection and copy through the installed app on Wayland. |
 | Translation integration, Phase 4 | Confirm the native graphical flow and behavior on supported hardware. |

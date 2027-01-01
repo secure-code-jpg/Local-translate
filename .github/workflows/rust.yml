@@ -9,14 +9,27 @@ on:
 env:
   CARGO_TERM_COLOR: always
 
+permissions:
+  contents: read
+
 jobs:
   build:
 
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
 
     steps:
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        persist-credentials: false
+    - name: Check Wayland clipboard and accessibility dependencies
+      run: |
+        cargo tree --locked --edges normal,build --prefix none --format '{p}' > "$RUNNER_TEMP/desktop-deps"
+        grep '^smithay-clipboard ' "$RUNNER_TEMP/desktop-deps"
+        grep '^accesskit_unix ' "$RUNNER_TEMP/desktop-deps"
+        if grep -E '^(arboard|x11[^ ]*|xcb) ' "$RUNNER_TEMP/desktop-deps"; then exit 1; fi
     - name: Build
       run: cargo build --locked
     - name: Run tests
       run: cargo test --locked
+    - name: Check the OpenVINO probe
+      run: cargo check --locked --manifest-path feasibility/Cargo.toml

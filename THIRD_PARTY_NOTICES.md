@@ -4,7 +4,7 @@
 - [Bergamot Translator](https://github.com/browsermt/bergamot-translator) is distributed under MPL-2.0. The app uses the WebAssembly worker from @browsermt/bergamot-translator 0.4.9. See firefox/MPL-2.0.
 - [Node.js 24.24.0](https://github.com/nodejs/node/tree/v24.24.0) hosts the worker. See firefox/NODE-LICENSE for Node.js and bundled dependency notices.
 - Open English WordNet 2026 is licensed under CC BY 4.0. See wordnet-2026/NOTICE.txt and wordnet-2026/LICENSE.md. Preserve the dataset notices in any converted index distribution. [Open English WordNet downloads](https://en-word.net/downloads)
-- egui, egui-winit and egui_system_font_provider are licensed under MIT or Apache-2.0. The vendored egui-winit source includes both license texts and a manifest patch for Linux Wayland features. [egui](https://github.com/emilk/egui)
+- [egui, egui-winit and egui_system_font_provider](https://github.com/emilk/egui) are licensed under MIT or Apache-2.0. [AccessKit](https://github.com/AccessKit/accesskit) is licensed under Apache-2.0. See licenses/LICENSE-MIT and licenses/LICENSE-APACHE.
 - winit and softbuffer are licensed under MIT or Apache-2.0. [winit](https://github.com/rust-windowing/winit) · [softbuffer](https://github.com/rust-windowing/softbuffer)
 - The CPU rasterizer in src/render.rs is adapted from [Plain RSS](https://github.com/secure-code-jpg/rss-rust), under GPL-3.0-only. Its license is preserved in licenses/Plain-RSS-GPL-3.0.txt; the combined program is distributed subject to the GPLv3/AGPLv3 combination provisions.
 - [Rustix](https://github.com/bytecodealliance/rustix) and [unicode-segmentation](https://github.com/unicode-rs/unicode-segmentation) are available under Apache-2.0. See licenses/LICENSE-APACHE.
