@@ -1,6 +1,6 @@
 # WordNet storage and search
 
-Plain Translate uses the published Open English WordNet 2025 [WNDB files](https://wordnet.princeton.edu/documentation/wndb5wn). The files live in `assets/wordnet-2025` for a source build and `/app/share/local-translate/wordnet-2025` for Flatpak.
+Plain Translate uses the published Open English WordNet 2026 [WNDB files](https://wordnet.princeton.edu/documentation/wndb5wn). The files live in `assets/wordnet-2026` for a source build and `/app/share/local-translate/wordnet-2026` for Flatpak.
 
 ## Opening the dictionary
 

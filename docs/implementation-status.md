@@ -7,7 +7,7 @@ Updated 2026-12-04. The desktop translation integration is complete and the x86-
 - **Phase 0 investigation.** Verified the Rust toolchain, candidate eframe and wgpu features, target-specific dependency chains and the official OpenVINO model support. Recorded the dependency blocker and version proposal in [the dependency report](dependencies.md).
 - **Phase 1 CPU testing.** Acquired the pinned Tencent weights, verified their hash, exported the actual decoder and tokenizer to OpenVINO IR, and ran both translation directions and the embedded-instruction fixture through the official Rust API. The cooperative cancellation and repeat-request checks passed on CPU. [Measurements](benchmarks.md)
 - **Packaging preparation.** Identified the Freedesktop 25.08 OpenCL loader and packaged-driver route. Added a smoke-test manifest with only Wayland and DRI. Staged the payload with the pinned Intel packages and verified native loader dependencies on the host. [Hardware instructions](../feasibility/README.md)
-- **Dataset preparation.** Verified the Open English WordNet 2025 standard WNDB archive structure and recorded its SHA-256. [Provenance](model-provenance.md)
+- **Dataset preparation.** The Open English WordNet 2026 standard WNDB archive structure and SHA-256 were checked on the dependency-resolution runner. [Provenance](model-provenance.md)
 
 ## Tests executed
 

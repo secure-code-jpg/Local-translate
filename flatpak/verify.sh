@@ -21,7 +21,7 @@ data="$files/share/local-translate"
 # against the exported ELF and every other pinned resource against the locks.
 cmp flatpak/build/files/share/local-translate/firefox/node "$data/firefox/node"
 cmp tools/translate.mjs "$data/firefox/translate.mjs"
-diff -qr flatpak/payload/share/local-translate/wordnet-2025 "$data/wordnet-2025"
+diff -qr flatpak/payload/share/local-translate/wordnet-2026 "$data/wordnet-2026"
 (
     cd "$data/firefox"
     awk '$2 != "node"' "$OLDPWD/tools/firefox-runtime.sha256" | sha256sum --check --quiet

@@ -2,8 +2,8 @@
 
 - Firefox translation models are distributed under MPL-2.0. The [Mozilla registry](https://github.com/mozilla/translations) supplies the models. Exact source paths relative to https://storage.googleapis.com/moz-fx-translations-data--303e-prod-translations-data are in tools/firefox-models.lock.
 - [Bergamot Translator](https://github.com/browsermt/bergamot-translator) is distributed under MPL-2.0. The app uses the WebAssembly worker from @browsermt/bergamot-translator 0.4.9. See firefox/MPL-2.0.
-- [Node.js 24.22.3](https://github.com/nodejs/node/tree/v24.22.3) hosts the worker. See firefox/NODE-LICENSE for Node.js and bundled dependency notices.
-- Open English WordNet 2025 is licensed under CC BY 4.0. See wordnet-2025/NOTICE.txt and wordnet-2025/LICENSE.md. Preserve the dataset notices in any converted index distribution. [Open English WordNet downloads](https://en-word.net/downloads)
+- [Node.js 24.24.0](https://github.com/nodejs/node/tree/v24.24.0) hosts the worker. See firefox/NODE-LICENSE for Node.js and bundled dependency notices.
+- Open English WordNet 2026 is licensed under CC BY 4.0. See wordnet-2026/NOTICE.txt and wordnet-2026/LICENSE.md. Preserve the dataset notices in any converted index distribution. [Open English WordNet downloads](https://en-word.net/downloads)
 - egui, egui-winit and egui_system_font_provider are licensed under MIT or Apache-2.0. The vendored egui-winit source includes both license texts and a manifest patch for Linux Wayland features. [egui](https://github.com/emilk/egui)
 - winit and softbuffer are licensed under MIT or Apache-2.0. [winit](https://github.com/rust-windowing/winit) · [softbuffer](https://github.com/rust-windowing/softbuffer)
 - The CPU rasterizer in src/render.rs is adapted from [Plain RSS](https://github.com/secure-code-jpg/rss-rust), under GPL-3.0-only. Its license is preserved in licenses/Plain-RSS-GPL-3.0.txt; the combined program is distributed subject to the GPLv3/AGPLv3 combination provisions.

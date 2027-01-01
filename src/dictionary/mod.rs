@@ -108,9 +108,9 @@ impl WordNet {
 
     pub fn installed() -> io::Result<Self> {
         let path = if Path::new("/.flatpak-info").exists() {
-            "/app/share/local-translate/wordnet-2025"
+            "/app/share/local-translate/wordnet-2026"
         } else {
-            "assets/wordnet-2025"
+            "assets/wordnet-2026"
         };
         Self::open(Path::new(path))
     }
@@ -761,7 +761,7 @@ mod tests {
     #[test]
     #[ignore = "prepare the pinned dataset with tools/prepare-wordnet.sh"]
     fn published_wordnet_lookup() -> io::Result<()> {
-        let mut dictionary = WordNet::open(Path::new("assets/wordnet-2025"))?;
+        let mut dictionary = WordNet::open(Path::new("assets/wordnet-2026"))?;
         let banks = dictionary.lookup("BANKS")?;
         assert!(
             banks

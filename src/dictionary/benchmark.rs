@@ -18,7 +18,7 @@ fn workload() -> io::Result<()> {
         println!("{pss}");
     }
 
-    let root = Path::new("assets/wordnet-2025");
+    let root = Path::new("assets/wordnet-2026");
     let nouns = read(&root.join("index.noun"))?;
     let lemmas: Vec<_> = nouns
         .lines()

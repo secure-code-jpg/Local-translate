@@ -47,7 +47,7 @@ OpenVINO and its required native C/C++ runtime libraries constitute the explicit
 | Inference               | OpenVINO GenAI            |
 | Rust inference bindings | openvino-genai            |
 | Translation model       | Tencent Hy-MT2-1.8B       |
-| Dictionary              | Open English WordNet 2025 |
+| Dictionary              | Open English WordNet 2026 |
 | Dictionary engine       | Rust standard library     |
 | Storage                 | Read-only indexed binary  |
 | Concurrency             | Rust standard library     |
@@ -391,7 +391,7 @@ Do not silently claim complete multilingual support when rendering is broken.
 
 ## 8. Dictionary dataset
 
-Use Open English WordNet 2025, standard edition.
+Use Open English WordNet 2026, standard edition.
 
 Source:
 
