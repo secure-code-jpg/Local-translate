@@ -1,25 +1,23 @@
-name: Name the v1.0 checksum
+name: Verify single-file Translate ZIP
 on:
   push:
     branches: ['publish/flatpak-v1.0']
     paths: ['.github/workflows/publish-v1.0.yml']
 permissions:
-  contents: write
+  actions: read
 jobs:
-  checksum:
-    if: github.repository == 'secure-code-jpg/Local-translate' && github.event.before == '34d013738b5078a36e1e9356a4c57aef95ab92f86895cff885172500d598e5e2'
+  verify:
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 15
     steps:
-      - name: Rename only the verified checksum and update its release note
-        shell: bash
+      - name: Check GitHub digest, exact file list and ZIP integrity
         env:
           GH_TOKEN: ${{ github.token }}
-          GH_REPO: secure-code-jpg/Local-translate
+        shell: bash
         run: |
           set -euo pipefail
-          release="repos/$GH_REPO/releases/505945338"
-          gh api "$release" > release.json
-          jq -e '.tag_name == "v1.0" and (.assets | any(.id == 980808818 and .digest == "sha256:f5704fb7e36442c6ab16e49141c6f6912a9ae23ebd2946c509f178e14e23eac6"))' release.json
-          gh api --method PATCH repos/$GH_REPO/releases/assets/980808818 -f name='Plain-Translate-x86_64.flatpak.sha256' --silent
-          jq '{body: (.body | gsub("SHA256SUMS"; "Plain-Translate-x86_64.flatpak.sha256"))}' release.json | gh api --method PATCH "$release" --input - --silent
+          gh api 'repos/secure-code-jpg/Local-translate/actions/artifacts/18370090960/zip' > build.zip
+          echo '646f250889aa4675eec4de26d56bbe0615cd949c7f2e6d9fd065438c18428dfe  build.zip' | sha256sum -c -
+          unzip -Z1 build.zip
+          test "$(unzip -Z1 build.zip)" = 'Plain-Translate-x86_64.flatpak'
+          unzip -tq build.zip
